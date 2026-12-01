@@ -253,6 +253,51 @@ static void RopeParam(const Rope& r, float u, int* seg, float* t)
     *t = tt;
 }
 
+// Does the segment a->b enter the board's oriented box? If so, gives the entry
+// point. Used so a dragged rope node cannot be flicked across a board in one
+// frame (it would leave both ends pinned on opposite sides, i.e. a rope that
+// visually passes through the board).
+static bool SegmentEntersBoard(Vector2 a, Vector2 b, const Entity& board, Vector2* entry)
+{
+    float ang = board.angle * DEG2RAD;
+    float ca = cosf(ang), sa = sinf(ang);
+    Vector2 relA = { a.x - board.pos.x, a.y - board.pos.y };
+    Vector2 relB = { b.x - board.pos.x, b.y - board.pos.y };
+    Vector2 p0 = { relA.x * ca + relA.y * sa, -relA.x * sa + relA.y * ca };
+    Vector2 p1 = { relB.x * ca + relB.y * sa, -relB.x * sa + relB.y * ca };
+
+    float hw = board.width * 0.5f + ROPE_NODE_RADIUS;
+    float hh = fmaxf(board.height * 0.5f, 0.1f) + ROPE_NODE_RADIUS;
+    Vector2 d = { p1.x - p0.x, p1.y - p0.y };
+
+    float t0 = 0.0f, t1 = 1.0f;
+
+    if (fabsf(d.x) < 1e-9f) {
+        if (p0.x < -hw || p0.x > hw) return false;
+    }
+    else {
+        float ta = (-hw - p0.x) / d.x, tb = (hw - p0.x) / d.x;
+        if (ta > tb) { float t = ta; ta = tb; tb = t; }
+        if (ta > t0) t0 = ta;
+        if (tb < t1) t1 = tb;
+        if (t0 > t1) return false;
+    }
+    if (fabsf(d.y) < 1e-9f) {
+        if (p0.y < -hh || p0.y > hh) return false;
+    }
+    else {
+        float ta = (-hh - p0.y) / d.y, tb = (hh - p0.y) / d.y;
+        if (ta > tb) { float t = ta; ta = tb; tb = t; }
+        if (ta > t0) t0 = ta;
+        if (tb < t1) t1 = tb;
+        if (t0 > t1) return false;
+    }
+
+    if (t0 >= 1.0f) return false;
+    if (entry) *entry = Vector2{ a.x + (b.x - a.x) * t0, a.y + (b.y - a.y) * t0 };
+    return true;
+}
+
 void GameApp::ClearSelection()
 {
     selectedEntityId = -1;
@@ -1045,9 +1090,24 @@ void GameApp::Update(float dt, float playAreaRight)
             ropeDragNodeIdx >= 0 && ropeDragNodeIdx < (int)ropes[ropeDragRopeIdx].pos.size())
         {
             Rope& r = ropes[ropeDragRopeIdx];
-            ropeDragWorld = mouseWorld;
-            r.pos[ropeDragNodeIdx] = mouseWorld;
-            r.prev[ropeDragNodeIdx] = mouseWorld;
+            Vector2 from = r.pos[ropeDragNodeIdx];
+            Vector2 target = mouseWorld;
+
+            // do not let the grabbed node jump across a board in one frame
+            for (auto& b : entities) {
+                if (b.type != TYPE_BOARD) continue;
+                Vector2 hit;
+                if (!SegmentEntersBoard(from, target, b, &hit)) continue;
+                Vector2 dir = VSub(target, from);
+                float dl = VLen(dir);
+                if (dl > 1e-5f) target = VSub(hit, VMul(dir, 0.01f / dl));
+                else target = hit;
+                break;
+            }
+
+            ropeDragWorld = target;
+            r.pos[ropeDragNodeIdx] = target;
+            r.prev[ropeDragNodeIdx] = target;
 
             // a dragged end sticks the moment it touches a board
             if (ropeDragNodeIdx == 0 && r.ends[0].boardId == -1) {
