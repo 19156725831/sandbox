@@ -111,6 +111,7 @@ private:
     Vector2 BoardWorldToLocal(const Entity& b, Vector2 world);
     bool TryStickRopeEnd(int ropeIdx, int endIdx);
     bool FindRopePoint(Vector2 p, float maxDist, int* ropeId, int* seg, float* t, Vector2* closest);
+    void ResampleRope(Rope& r, int segs);
     void UpdateRopes(float dt);
     void StepRope(int ropeIdx, float dt);
     void UpdateHooks(float dt);

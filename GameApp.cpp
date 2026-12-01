@@ -110,13 +110,11 @@ static void DrawRopeShape(const std::vector<Vector2>& pts, bool selected)
         DrawLineEx(pts[i], pts[i + 1], selected ? 9.0f : 8.0f, edge);
         DrawLineEx(pts[i], pts[i + 1], selected ? 6.0f : 5.0f, core);
     }
-    for (size_t i = 1; i + 1 < pts.size(); i++)
-        DrawCircleV(pts[i], selected ? 4.5f : 4.0f, core);
 
     // diagonal fibre ticks give the twisted look
     float acc = 0.0f;
     float nextTick = 3.0f;
-    const float spacing = 7.0f;
+    const float spacing = 10.0f;
     for (size_t i = 0; i + 1 < pts.size(); i++)
     {
         Vector2 a = pts[i], b = pts[i + 1];
@@ -446,23 +444,44 @@ void GameApp::StepRope(int ropeIdx, float dt)
                     float hw = b.width * 0.5f;
                     float hh = fmaxf(b.height * 0.5f, 0.1f);
                     Vector2 loc = BoardWorldToLocal(b, r.pos[i]);
-                    float cx = fmaxf(-hw, fminf(hw, loc.x));
-                    float cy = fmaxf(-hh, fminf(hh, loc.y));
-                    Vector2 d = Vector2{ loc.x - cx, loc.y - cy };
-                    float dist = VLen(d);
-                    if (dist > ROPE_NODE_RADIUS) continue;
-                    Vector2 nl;
-                    if (dist > 1e-6f) nl = VMul(d, 1.0f / dist);
-                    else {
-                        float px = hw - fabsf(loc.x);
-                        float py = hh - fabsf(loc.y);
-                        if (px < py) nl = Vector2{ (loc.x >= 0.0f) ? 1.0f : -1.0f, 0.0f };
-                        else nl = Vector2{ 0.0f, (loc.y >= 0.0f) ? 1.0f : -1.0f };
+                    if (fabsf(loc.x) > hw + ROPE_NODE_RADIUS) continue;
+                    if (fabsf(loc.y) > hh + ROPE_NODE_RADIUS) continue;
+
+                    // which face did the node come in through? use the position
+                    // from before this substep so the rope always ends up on the
+                    // side it approached from (no pass-through, no snapping back)
+                    Vector2 prevLoc = BoardWorldToLocal(b, r.prev[i]);
+                    bool prevOutsideY = (fabsf(prevLoc.y) > hh);
+                    bool prevOutsideX = (fabsf(prevLoc.x) > hw);
+
+                    Vector2 nl = Vector2{ 0.0f, 0.0f };
+                    float depth = 0.0f;
+
+                    if (prevOutsideY || !prevOutsideX)
+                    {
+                        float upDepth = (hh + ROPE_NODE_RADIUS) - loc.y;
+                        float dnDepth = loc.y + (hh + ROPE_NODE_RADIUS);
+                        if (prevOutsideY)
+                        {
+                            if (prevLoc.y >= 0.0f) { nl = Vector2{ 0.0f, 1.0f }; depth = upDepth; }
+                            else { nl = Vector2{ 0.0f, -1.0f }; depth = dnDepth; }
+                        }
+                        else if (upDepth <= dnDepth) { nl = Vector2{ 0.0f, 1.0f }; depth = upDepth; }
+                        else { nl = Vector2{ 0.0f, -1.0f }; depth = dnDepth; }
                     }
+                    else
+                    {
+                        float rtDepth = (hw + ROPE_NODE_RADIUS) - loc.x;
+                        float lfDepth = loc.x + (hw + ROPE_NODE_RADIUS);
+                        if (prevLoc.x >= 0.0f) { nl = Vector2{ 1.0f, 0.0f }; depth = rtDepth; }
+                        else { nl = Vector2{ -1.0f, 0.0f }; depth = lfDepth; }
+                    }
+                    if (depth <= 0.0f) continue;
+
                     float a = b.angle * DEG2RAD;
                     float ca = cosf(a), sa = sinf(a);
                     Vector2 nw = Vector2{ nl.x * ca - nl.y * sa, nl.x * sa + nl.y * ca };
-                    r.pos[i] = VAdd(r.pos[i], VMul(nw, ROPE_NODE_RADIUS - dist));
+                    r.pos[i] = VAdd(r.pos[i], VMul(nw, depth));
                 }
                 else if (b.type == TYPE_BOX || b.type == TYPE_TABLE)
                 {
@@ -542,6 +561,38 @@ void GameApp::StepRope(int ropeIdx, float dt)
         if (h.u <= 0.0f) { h.u = 0.0f; h.vu = 0.0f; }
         if (h.u >= 1.0f) { h.u = 1.0f; h.vu = 0.0f; }
     }
+}
+
+// Re-sample the rope to a different node count, keeping the current shape.
+// Node spacing has to stay well below the thinnest obstacle (boards are 0.15 m)
+// or segments can straddle a board and the collision is never detected.
+void GameApp::ResampleRope(Rope& r, int segs)
+{
+    if (segs < 2) segs = 2;
+    if (r.pos.size() < 2) return;
+
+    std::vector<Vector2> pts = r.pos;
+    std::vector<float> acc(pts.size(), 0.0f);
+    for (size_t i = 1; i < pts.size(); i++)
+        acc[i] = acc[i - 1] + VLen(VSub(pts[i], pts[i - 1]));
+
+    float total = acc.back();
+    if (total < 1e-4f) return;
+
+    std::vector<Vector2> out;
+    out.reserve((size_t)segs + 1);
+    size_t seg = 1;
+    for (int k = 0; k <= segs; k++)
+    {
+        float target = total * (float)k / (float)segs;
+        while (seg < pts.size() - 1 && acc[seg] < target) seg++;
+        float s0 = acc[seg - 1], s1 = acc[seg];
+        float f = (s1 - s0 > 1e-6f) ? (target - s0) / (s1 - s0) : 0.0f;
+        f = fmaxf(0.0f, fminf(1.0f, f));
+        out.push_back(VAdd(pts[seg - 1], VMul(VSub(pts[seg], pts[seg - 1]), f)));
+    }
+    r.pos = out;
+    r.prev = out;   // keeps the rope from getting a velocity kick
 }
 
 // Closest point on any rope to p (within maxDist). Used both to snap a hook
@@ -835,9 +886,9 @@ void GameApp::Update(float dt, float playAreaRight)
                 float L = fmaxf(0.6f, fminf(14.0f, editRopeLen));
                 r.length = L;
                 r.stickRadius = fmaxf(0.08f, fminf(1.5f, editRopeStick));
-                int segs = (int)roundf(L / 0.2f);
-                if (segs < 6) segs = 6;
-                if (segs > 44) segs = 44;
+                int segs = (int)roundf(L / 0.10f);
+                if (segs < 10) segs = 10;
+                if (segs > 160) segs = 160;
                 r.segLen = L / (float)segs;
                 float sag = L * 0.05f;
                 for (int i = 0; i <= segs; i++) {
@@ -1146,7 +1197,11 @@ void GameApp::Update(float dt, float playAreaRight)
             if (r && r->pos.size() >= 2) {
                 float L = fmaxf(0.5f, fminf(20.0f, editRopeLen));
                 r->length = L;
-                r->segLen = L / (float)((int)r->pos.size() - 1);
+                int segs = (int)roundf(L / 0.10f);
+                if (segs < 10) segs = 10;
+                if (segs > 160) segs = 160;
+                if (segs != (int)r->pos.size() - 1) ResampleRope(*r, segs);
+                r->segLen = L / (float)segs;
                 r->stickRadius = fmaxf(0.08f, fminf(1.5f, editRopeStick));
             }
         }
