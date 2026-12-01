@@ -1,0 +1,175 @@
+#pragma once
+#include "raylib.h"
+#include "rlgl.h"
+#include <vector>
+#include <functional>
+#include <string>
+
+struct WorldConfig {
+    float gravity = 10.0f;
+    float groundAngleDeg = 0.0f;
+    float muBoxBox = 0.5f;
+    float muBoxGround = 0.5f;
+    float muBoxTable = 0.5f;
+    float muBoxBoard = 0.5f;
+    float restitution = 0.6f;
+};
+
+enum EntityType { TYPE_BOX, TYPE_ANCHOR, TYPE_SPRING_HOOK, TYPE_TABLE, TYPE_BALL, TYPE_BOARD };
+enum ItemType { ITEM_SPRING, ITEM_BOX, ITEM_TABLE, ITEM_BALL, ITEM_BOARD, ITEM_ROPE, ITEM_HOOK };
+
+struct ItemDef { const char* name; ItemType type; };
+struct ForceVisual { float magnitude; Vector2 dir; Color color; };
+struct FlashEffect { Vector2 pos; float timer; };
+
+struct Entity {
+    int id;
+    EntityType type;
+    Vector2 pos;
+    Vector2 vel;
+    float mass;
+    float width, height;
+    float radius;
+    float angle;
+    bool isStatic;
+    Color color;
+    bool isDragging;
+    float pushForce[3];
+    float pushAngleDeg[3];
+    float extFx = 0.0f;
+    float mu = 0.5f;
+    int attachedBoardId = -1;
+    std::vector<ForceVisual> forces;
+};
+
+struct Spring { int idA; int idB; float k; float restLength; float damping; };
+
+// One end of a rope. If boardId != -1 the end is stuck to that board and
+// local is the sticking point measured in the board's own frame (metres).
+struct RopeEnd {
+    int boardId = -1;
+    Vector2 local = { 0.0f, 0.0f };
+};
+
+// A rope: a chain of nodes kept at a fixed distance from each other,
+// with a fixed initial length. Both ends stick to a board on contact.
+struct Rope {
+    int id = 0;
+    float length = 2.5f;        // initial (rest) length, metres
+    float segLen = 0.2f;        // current distance kept between two nodes
+    float stickRadius = 0.22f;  // how close an end must get to a board to stick
+    bool active = false;        // becomes dynamic once an end is stuck
+    RopeEnd ends[2];
+    std::vector<Vector2> pos;
+    std::vector<Vector2> prev;
+};
+
+// A hook weight (钩码) that can hang on a rope.
+struct HookWeight {
+    int id = 0;
+    Vector2 pos = { 0.0f, 0.0f };   // hook tip / hanging point
+    Vector2 vel = { 0.0f, 0.0f };
+    float mass = 2.0f;
+    float radius = 0.13f;
+    float bodyH = 0.34f;
+    float stemLen = 0.09f;
+    int ropeId = -1;                // rope it hangs on, -1 = free
+    float u = 0.5f;                 // where it sits along the rope, 0..1 (it can slide)
+    float vu = 0.0f;                // sliding speed along the rope, 1/s
+    bool dragging = false;
+};
+
+struct InputBox {
+    Rectangle rect;
+    char text[32];
+    bool isActive;
+    float* valuePtr;
+    const char* label;
+};
+
+class GameApp {
+public:
+    GameApp();
+    ~GameApp();
+    void Run();
+private:
+    void Update(float dt, float playAreaRight);
+    void Draw(float playAreaRight);
+    void UpdatePhysics(float dt, float playAreaRight);
+    void DrawScene(float playAreaRight, float scrH, Vector2 mouse);
+    void DrawUI(float playAreaRight, float scrH, Vector2 mouse);
+    float DistanceToSegment(Vector2 p, Vector2 a, Vector2 b);
+    void DrawSpringOnly(Vector2 start, Vector2 end, float thick, Color color);
+    void DrawForceDot(Font font, Vector2 center, ForceVisual f, int slot, int slotCount);
+    void UpdateInputBox(InputBox& box, Vector2 mouse);
+
+    // --- rope / hook weight ---
+    Entity* FindEntityById(int id);
+    Rope* FindRopeById(int id);
+    HookWeight* FindHookById(int id);
+    Vector2 BoardLocalToWorld(const Entity& b, Vector2 local);
+    Vector2 BoardWorldToLocal(const Entity& b, Vector2 world);
+    bool TryStickRopeEnd(int ropeIdx, int endIdx);
+    bool FindRopePoint(Vector2 p, float maxDist, int* ropeId, int* seg, float* t, Vector2* closest);
+    void UpdateRopes(float dt);
+    void StepRope(int ropeIdx, float dt);
+    void UpdateHooks(float dt);
+    void ClearSelection();
+
+    WorldConfig world;
+    Font font;
+    InputBox* activeInput = nullptr;
+
+    std::vector<Entity> entities;
+    std::vector<Spring> springs;
+    std::vector<Rope> ropes;
+    std::vector<HookWeight> hookWeights;
+    std::vector<FlashEffect> flashes;
+    int nextId = 1;
+
+    int selectedEntityId = -1;
+    int selectedSpringIdx = -1;
+    int selectedRopeId = -1;
+    int selectedHookId = -1;
+    int selectedItemIndex = 0;
+    float itemListScroll = 0.0f;
+    bool isDraggingItem = false;
+    Vector2 dragStartPos = { 0, 0 };
+    std::vector<ItemDef> itemList;
+    int lastSelectedId = -999;
+    int lastRopeId = -999;
+    int lastHookId = -999;
+
+    int ropeDragRopeIdx = -1;   // index into ropes[] currently being dragged
+    int ropeDragNodeIdx = -1;   // node index being dragged
+    Vector2 ropeDragWorld = { 0, 0 };
+    Vector2 hookDragOffset = { 0, 0 };
+
+    float editMass = 1.0f;
+    float editForce[3] = { 0.0f, 0.0f, 0.0f };
+    float editAngle[3] = { 0.0f, 0.0f, 0.0f };
+    float editTableHeight = 3.0f;
+    float editK = 20.0f;
+    float editL0 = 1.0f;
+    float editDamp = 1.0f;
+    float editBoardAngle = 90.0f;
+    float editBoardLen = 2.5f;
+    float editBoardMu = 0.5f;
+    float editRopeLen = 2.5f;
+    float editRopeStick = 0.22f;
+    float editHookMass = 2.0f;
+
+    bool showEnv = true;
+    const float PPM = 80.0f;
+    const int SELECT_GROUND = -2;
+    const float GROUND_THICK = 22.0f;
+
+    Rectangle btnEnvToggle = { 0, 0, 130.0f, 26.0f };
+    float envBaseY = 340.0f;
+    float selBaseY = 0;
+
+    InputBox envAngle, envGravity, envMuBB, envMuBG, envMuBT, envMuBBd, envRest;
+    InputBox selMass, selK, selL0, selDamp, selTableHeight, selBoardAngle, selBoardLen, selBoardMu;
+    InputBox selRopeLen, selRopeStick, selHookMass;
+    InputBox selForce[3], selAngle[3];
+};
