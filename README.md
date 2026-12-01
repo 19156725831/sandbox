@@ -17,7 +17,7 @@
 
 不想自己编译的话，去仓库的 **Releases** 页面下载 `sandbox.exe`（Release 构建，无控制台窗口）。
 
-运行需要 **Microsoft Visual C++ 2015-2022 运行库（x64）**，绝大多数 Windows 已自带；如果提示缺少 `MSVCP140.dll`，装一下这个运行库即可。
+**单文件、零依赖**：raylib 和 C 运行库都是静态链接（`/MT`），exe 不依赖任何额外的 DLL，Win10/Win11 双击即可运行，不需要装 VC++ 运行库。
 
 ## 编译
 
