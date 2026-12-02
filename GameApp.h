@@ -15,8 +15,8 @@ struct WorldConfig {
     float restitution = 0.6f;
 };
 
-enum EntityType { TYPE_BOX, TYPE_ANCHOR, TYPE_SPRING_HOOK, TYPE_TABLE, TYPE_BALL, TYPE_BOARD };
-enum ItemType { ITEM_SPRING, ITEM_BOX, ITEM_TABLE, ITEM_BALL, ITEM_BOARD, ITEM_ROPE, ITEM_HOOK };
+enum EntityType { TYPE_BOX, TYPE_ANCHOR, TYPE_SPRING_HOOK, TYPE_TABLE, TYPE_BALL, TYPE_BOARD, TYPE_FORCE_METER };
+enum ItemType { ITEM_SPRING, ITEM_BOX, ITEM_TABLE, ITEM_BALL, ITEM_BOARD, ITEM_ROPE, ITEM_HOOK, ITEM_METER };
 
 struct ItemDef { const char* name; ItemType type; };
 struct ForceVisual { float magnitude; Vector2 dir; Color color; };
@@ -40,25 +40,28 @@ struct Entity {
     float mu = 0.5f;
     int attachedBoardId = -1;
     std::vector<ForceVisual> forces;
+    float meterReading = 0.0f;   // spring force meter reading, newtons
 };
 
 struct Spring { int idA; int idB; float k; float restLength; float damping; };
 
-// One end of a rope. If boardId != -1 the end is stuck to that board and
-// local is the sticking point measured in the board's own frame (metres).
+// A rope end is no longer glued to a board. It can hang free (held by the
+// mouse) or hook onto a force meter or onto the end of a different rope.
+enum RopeAnchorKind { ANCHOR_NONE = 0, ANCHOR_METER, ANCHOR_ROPE };
 struct RopeEnd {
-    int boardId = -1;
-    Vector2 local = { 0.0f, 0.0f };
+    int kind = ANCHOR_NONE;
+    int targetId = -1;   // ANCHOR_METER: meter entity id; ANCHOR_ROPE: rope id
+    int targetEnd = 0;   // ANCHOR_ROPE only: which end (0/1) of the target rope
 };
 
 // A rope: a chain of nodes kept at a fixed distance from each other,
-// with a fixed initial length. Both ends stick to a board on contact.
+// with a fixed initial length. Ends hook to meters / other ropes, never boards.
 struct Rope {
     int id = 0;
     float length = 2.5f;        // initial (rest) length, metres
     float segLen = 0.2f;        // current distance kept between two nodes
-    float stickRadius = 0.22f;  // how close an end must get to a board to stick
-    bool active = false;        // becomes dynamic once an end is stuck
+    float stickRadius = 0.22f;  // how close an end must get to hook something
+    bool active = false;        // becomes dynamic once an end is hooked
     RopeEnd ends[2];
     std::vector<Vector2> pos;
     std::vector<Vector2> prev;
@@ -103,13 +106,16 @@ private:
     void DrawForceDot(Font font, Vector2 center, ForceVisual f, int slot, int slotCount);
     void UpdateInputBox(InputBox& box, Vector2 mouse);
 
-    // --- rope / hook weight ---
+    // --- rope / hook weight / force meter ---
     Entity* FindEntityById(int id);
     Rope* FindRopeById(int id);
     HookWeight* FindHookById(int id);
     Vector2 BoardLocalToWorld(const Entity& b, Vector2 local);
     Vector2 BoardWorldToLocal(const Entity& b, Vector2 world);
-    bool TryStickRopeEnd(int ropeIdx, int endIdx);
+    bool TryHookRopeEnd(int ropeIdx, int endIdx);
+    Vector2 RopeAnchorPos(const RopeEnd& e, bool* valid);
+    float ComputeRopeEndTension(int ropeIdx, int endIdx);
+    void UpdateMeterReadings();
     bool FindRopePoint(Vector2 p, float maxDist, int* ropeId, int* seg, float* t, Vector2* closest);
     void ResampleRope(Rope& r, int segs);
     void UpdateRopes(float dt);

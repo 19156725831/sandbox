@@ -14,7 +14,7 @@ GameApp::GameApp()
 
     itemList = { { "Spring", ITEM_SPRING },{ "Box", ITEM_BOX },{ "Table", ITEM_TABLE },
                  { "Ball", ITEM_BALL },{ "Board", ITEM_BOARD },{ "Rope", ITEM_ROPE },
-                 { "Hook", ITEM_HOOK } };
+                 { "Hook", ITEM_HOOK },{ "Force Meter", ITEM_METER } };
 
     envAngle = { Rectangle{ 0, 0, 58.0f, 22.0f }, "0",   false, &world.groundAngleDeg, "Ground" };
     envGravity = { Rectangle{ 0, 0, 58.0f, 22.0f }, "10.0", false, &world.gravity, "Gravity" };
@@ -343,47 +343,121 @@ Vector2 GameApp::BoardWorldToLocal(const Entity& b, Vector2 world)
     return Vector2{ rel.x * ca + rel.y * sa, -rel.x * sa + rel.y * ca };
 }
 
-// Look for a board touching one rope end; if found, stick that end to it.
-bool GameApp::TryStickRopeEnd(int ropeIdx, int endIdx)
+// Where a rope anchor currently sits in world space. A meter anchors at its
+// top hook; a rope end anchors at the matching end node of the target rope.
+Vector2 GameApp::RopeAnchorPos(const RopeEnd& e, bool* valid)
+{
+    if (valid) *valid = false;
+    if (e.kind == ANCHOR_METER)
+    {
+        Entity* m = FindEntityById(e.targetId);
+        if (m && m->type == TYPE_FORCE_METER) {
+            if (valid) *valid = true;
+            return m->pos;
+        }
+    }
+    else if (e.kind == ANCHOR_ROPE)
+    {
+        Rope* other = FindRopeById(e.targetId);
+        if (other && other->pos.size() >= 2) {
+            if (valid) *valid = true;
+            return other->pos[e.targetEnd == 0 ? 0 : (int)other->pos.size() - 1];
+        }
+    }
+    return Vector2{ 0.0f, 0.0f };
+}
+
+// Try to hook one end of a rope onto the nearest force-meter hook or the end
+// of a DIFFERENT rope. The two ends of the same rope can never hook each other.
+bool GameApp::TryHookRopeEnd(int ropeIdx, int endIdx)
 {
     if (ropeIdx < 0 || ropeIdx >= (int)ropes.size()) return false;
     Rope& r = ropes[ropeIdx];
     int n = (int)r.pos.size();
     if (n < 2) return false;
-    if (r.ends[endIdx].boardId != -1) return false;
+    if (r.ends[endIdx].kind != ANCHOR_NONE) return false;
 
     int idx = (endIdx == 0) ? 0 : n - 1;
     Vector2 p = r.pos[idx];
 
     float best = r.stickRadius;
-    int bestId = -1;
-    Vector2 bestLocal = Vector2{ 0.0f, 0.0f };
+    int bestKind = ANCHOR_NONE;
+    int bestTargetId = -1;
+    int bestEnd = 0;
+    Vector2 bestPos = p;
 
-    for (auto& b : entities)
+    // force-meter hooks
+    for (auto& m : entities)
     {
-        if (b.type != TYPE_BOARD) continue;
-        float hw = b.width * 0.5f;
-        float hh = fmaxf(b.height * 0.5f, 0.1f);
-        Vector2 loc = BoardWorldToLocal(b, p);
-        float cx = fmaxf(-hw, fminf(hw, loc.x));
-        float cy = fmaxf(-hh, fminf(hh, loc.y));
-        float dist = sqrtf((loc.x - cx) * (loc.x - cx) + (loc.y - cy) * (loc.y - cy));
-        if (dist <= best)
+        if (m.type != TYPE_FORCE_METER) continue;
+        float d = VLen(VSub(m.pos, p));
+        if (d <= best) { best = d; bestKind = ANCHOR_METER; bestTargetId = m.id; bestEnd = 0; bestPos = m.pos; }
+    }
+
+    // ends of other ropes (skip this rope entirely -> no self-hooking)
+    for (auto& other : ropes)
+    {
+        if (other.id == r.id) continue;
+        int on = (int)other.pos.size();
+        if (on < 2) continue;
+        for (int oe = 0; oe < 2; oe++)
         {
-            best = dist;
-            bestId = b.id;
-            bestLocal = Vector2{ cx, cy };
+            Vector2 ep = other.pos[oe == 0 ? 0 : on - 1];
+            float d = VLen(VSub(ep, p));
+            if (d <= best) { best = d; bestKind = ANCHOR_ROPE; bestTargetId = other.id; bestEnd = oe; bestPos = ep; }
         }
     }
 
-    if (bestId < 0) return false;
+    if (bestKind == ANCHOR_NONE) return false;
 
-    r.ends[endIdx].boardId = bestId;
-    r.ends[endIdx].local = bestLocal;
-
-    Entity* b = FindEntityById(bestId);
-    if (b) flashes.push_back({ BoardLocalToWorld(*b, bestLocal), 0.3f });
+    r.ends[endIdx].kind = bestKind;
+    r.ends[endIdx].targetId = bestTargetId;
+    r.ends[endIdx].targetEnd = bestEnd;
+    flashes.push_back({ bestPos, 0.3f });
     return true;
+}
+
+// Tension pulling on one hooked end of a rope. Hook weights hanging on the
+// rope contribute their weight; weights split between the two ends by where
+// they sit along the rope (u). Rope self-weight is split evenly.
+float GameApp::ComputeRopeEndTension(int ropeIdx, int endIdx)
+{
+    if (ropeIdx < 0 || ropeIdx >= (int)ropes.size()) return 0.0f;
+    Rope& r = ropes[ropeIdx];
+
+    int hooked = 0;
+    for (int e = 0; e < 2; e++) if (r.ends[e].kind != ANCHOR_NONE) hooked++;
+    if (hooked == 0) return 0.0f;
+
+    float tension = 0.5f * ROPE_TOTAL_MASS * world.gravity;
+    for (auto& h : hookWeights)
+    {
+        if (h.ropeId != r.id) continue;
+        float w = h.mass * world.gravity;
+        float share = (hooked == 1) ? 1.0f : ((endIdx == 0) ? (1.0f - h.u) : h.u);
+        tension += w * share;
+    }
+    return tension;
+}
+
+// Refresh every force meter's displayed reading from the rope ends hooked to it.
+void GameApp::UpdateMeterReadings()
+{
+    for (auto& m : entities)
+    {
+        if (m.type != TYPE_FORCE_METER) continue;
+        float reading = 0.0f;
+        for (int ri = 0; ri < (int)ropes.size(); ri++)
+        {
+            Rope& r = ropes[ri];
+            for (int e = 0; e < 2; e++)
+            {
+                if (r.ends[e].kind == ANCHOR_METER && r.ends[e].targetId == m.id)
+                    reading += ComputeRopeEndTension(ri, e);
+            }
+        }
+        m.meterReading = reading;
+    }
 }
 
 void GameApp::StepRope(int ropeIdx, float dt)
@@ -393,19 +467,19 @@ void GameApp::StepRope(int ropeIdx, float dt)
     int n = (int)r.pos.size();
     if (n < 2 || r.segLen <= 0.0001f) return;
 
-    // 1) ends that are stuck to a board follow that board
+    // 1) hooked ends follow their anchor (meter hook or another rope's end)
     for (int e = 0; e < 2; e++)
     {
-        if (r.ends[e].boardId == -1) continue;
-        Entity* b = FindEntityById(r.ends[e].boardId);
-        if (!b || b->type != TYPE_BOARD) { r.ends[e].boardId = -1; continue; }
+        if (r.ends[e].kind == ANCHOR_NONE) continue;
+        bool valid = false;
+        Vector2 target = RopeAnchorPos(r.ends[e], &valid);
+        if (!valid) { r.ends[e].kind = ANCHOR_NONE; r.ends[e].targetId = -1; continue; }
         int idx = (e == 0) ? 0 : n - 1;
-        Vector2 target = BoardLocalToWorld(*b, r.ends[e].local);
         r.pos[idx] = target;
         r.prev[idx] = target;
     }
 
-    bool attached = (r.ends[0].boardId != -1 || r.ends[1].boardId != -1);
+    bool attached = (r.ends[0].kind != ANCHOR_NONE || r.ends[1].kind != ANCHOR_NONE);
     r.active = attached;
 
     bool dragging = (ropeDragRopeIdx == ropeIdx && ropeDragNodeIdx >= 0 && ropeDragNodeIdx < n);
@@ -414,8 +488,8 @@ void GameApp::StepRope(int ropeIdx, float dt)
 
     auto pinned = [&](int idx) -> bool {
         if (dragging && idx == ropeDragNodeIdx) return true;
-        if (idx == 0 && r.ends[0].boardId != -1) return true;
-        if (idx == n - 1 && r.ends[1].boardId != -1) return true;
+        if (idx == 0 && r.ends[0].kind != ANCHOR_NONE) return true;
+        if (idx == n - 1 && r.ends[1].kind != ANCHOR_NONE) return true;
         return false;
         };
 
@@ -566,13 +640,14 @@ void GameApp::StepRope(int ropeIdx, float dt)
         }
     }
 
-    // 5) an end that touches a board sticks to it
+    // 5) a free end hooks onto a nearby force meter or another rope's end
+    //    (never onto a board any more)
     for (int e = 0; e < 2; e++)
     {
-        if (r.ends[e].boardId != -1) continue;
+        if (r.ends[e].kind != ANCHOR_NONE) continue;
         int idx = (e == 0) ? 0 : n - 1;
         if (dragging && idx == ropeDragNodeIdx) continue;
-        TryStickRopeEnd(ropeIdx, e);
+        TryHookRopeEnd(ropeIdx, e);
     }
 
     // 6) hooks ride on the rope and slide along it
@@ -945,8 +1020,8 @@ void GameApp::Update(float dt, float playAreaRight)
                 }
                 ropes.push_back(r);
                 int ri = (int)ropes.size() - 1;
-                TryStickRopeEnd(ri, 0);
-                TryStickRopeEnd(ri, 1);
+                TryHookRopeEnd(ri, 0);
+                TryHookRopeEnd(ri, 1);
                 ClearSelection();
                 selectedRopeId = ropes[ri].id;
             }
@@ -961,6 +1036,19 @@ void GameApp::Update(float dt, float playAreaRight)
                 hookWeights.push_back(h);
                 ClearSelection();
                 selectedHookId = hookWeights.back().id;
+            }
+            else if (type == ITEM_METER) {
+                Vector2 spawn = mouseWorld;
+                if (spawn.y < 1.4f) spawn.y = 1.4f;
+                // Massless and static: it floats in place and only moves when
+                // dragged. pos is the top hook where ropes attach.
+                Entity e = { nextId++, TYPE_FORCE_METER, spawn, Vector2{ 0,0 }, 0.0f,
+                             0.34f, 0.9f, 0, 0, true, Color{ 90, 200, 250, 255 }, false };
+                for (int i = 0; i < 3; i++) { e.pushForce[i] = 0.0f; e.pushAngleDeg[i] = 0.0f; }
+                e.meterReading = 0.0f;
+                entities.push_back(e);
+                ClearSelection();
+                selectedEntityId = e.id;
             }
         }
         isDraggingItem = false;
@@ -1004,8 +1092,8 @@ void GameApp::Update(float dt, float playAreaRight)
                     ropeDragRopeIdx = ri;
                     ropeDragNodeIdx = i;
                     ropeDragWorld = r.pos[i];
-                    if (i == 0) r.ends[0].boardId = -1;
-                    if (i == n - 1) r.ends[1].boardId = -1;
+                    if (i == 0) { r.ends[0].kind = ANCHOR_NONE; r.ends[0].targetId = -1; }
+                    if (i == n - 1) { r.ends[1].kind = ANCHOR_NONE; r.ends[1].targetId = -1; }
                     hit = true;
                 }
             }
@@ -1042,6 +1130,11 @@ void GameApp::Update(float dt, float playAreaRight)
                 Vector2 rel = Vector2{ mouseWorld.x - e.pos.x, mouseWorld.y - e.pos.y };
                 Vector2 l = Vector2{ rel.x * ca + rel.y * sa, -rel.x * sa + rel.y * ca };
                 isHit = (fabsf(l.x) < e.width / 2 + 0.1f && fabsf(l.y) < 0.25f);
+            }
+            else if (e.type == TYPE_FORCE_METER) {
+                // pos is the top hook; body hangs below it
+                isHit = CheckCollisionPointRec(mouse, Rectangle{ eScreen.x - e.width * PPM / 2 - 6.0f,
+                    eScreen.y - 14.0f, e.width * PPM + 12.0f, e.height * PPM + 22.0f });
             }
             else {
                 isHit = CheckCollisionPointCircle(mouse, eScreen, e.radius * PPM + 15);
@@ -1109,12 +1202,12 @@ void GameApp::Update(float dt, float playAreaRight)
             r.pos[ropeDragNodeIdx] = target;
             r.prev[ropeDragNodeIdx] = target;
 
-            // a dragged end sticks the moment it touches a board
-            if (ropeDragNodeIdx == 0 && r.ends[0].boardId == -1) {
-                if (TryStickRopeEnd(ropeDragRopeIdx, 0)) { ropeDragRopeIdx = -1; ropeDragNodeIdx = -1; }
+            // a dragged end hooks the moment it touches a meter or another rope end
+            if (ropeDragNodeIdx == 0 && r.ends[0].kind == ANCHOR_NONE) {
+                if (TryHookRopeEnd(ropeDragRopeIdx, 0)) { ropeDragRopeIdx = -1; ropeDragNodeIdx = -1; }
             }
-            else if (ropeDragNodeIdx == (int)r.pos.size() - 1 && r.ends[1].boardId == -1) {
-                if (TryStickRopeEnd(ropeDragRopeIdx, 1)) { ropeDragRopeIdx = -1; ropeDragNodeIdx = -1; }
+            else if (ropeDragNodeIdx == (int)r.pos.size() - 1 && r.ends[1].kind == ANCHOR_NONE) {
+                if (TryHookRopeEnd(ropeDragRopeIdx, 1)) { ropeDragRopeIdx = -1; ropeDragNodeIdx = -1; }
             }
         }
 
@@ -1131,8 +1224,8 @@ void GameApp::Update(float dt, float playAreaRight)
         {
             Rope& r = ropes[ropeDragRopeIdx];
             int n = (int)r.pos.size();
-            if (ropeDragNodeIdx == 0) TryStickRopeEnd(ropeDragRopeIdx, 0);
-            else if (ropeDragNodeIdx == n - 1) TryStickRopeEnd(ropeDragRopeIdx, 1);
+            if (ropeDragNodeIdx == 0) TryHookRopeEnd(ropeDragRopeIdx, 0);
+            else if (ropeDragNodeIdx == n - 1) TryHookRopeEnd(ropeDragRopeIdx, 1);
         }
         ropeDragRopeIdx = -1;
         ropeDragNodeIdx = -1;
@@ -1305,8 +1398,18 @@ void GameApp::Update(float dt, float playAreaRight)
         if (selectedRopeId > 0) {
             for (int i = (int)ropes.size() - 1; i >= 0; i--) {
                 if (ropes[i].id != selectedRopeId) continue;
+                int goneId = ropes[i].id;
                 for (auto& h : hookWeights) {
-                    if (h.ropeId == ropes[i].id) { h.ropeId = -1; h.vu = 0.0f; h.vel = Vector2{ 0, 0 }; }
+                    if (h.ropeId == goneId) { h.ropeId = -1; h.vu = 0.0f; h.vel = Vector2{ 0, 0 }; }
+                }
+                // release any other rope end that was hooked to this rope
+                for (auto& other : ropes) {
+                    for (int e = 0; e < 2; e++) {
+                        if (other.ends[e].kind == ANCHOR_ROPE && other.ends[e].targetId == goneId) {
+                            other.ends[e].kind = ANCHOR_NONE;
+                            other.ends[e].targetId = -1;
+                        }
+                    }
                 }
                 ropes.erase(ropes.begin() + i);
                 break;
@@ -1322,12 +1425,22 @@ void GameApp::Update(float dt, float playAreaRight)
             selectedHookId = -1;
         }
         else if (selectedEntityId > 0) {
+            int goneId = selectedEntityId;
             for (int i = (int)springs.size() - 1; i >= 0; i--) {
-                if (springs[i].idA == selectedEntityId || springs[i].idB == selectedEntityId)
+                if (springs[i].idA == goneId || springs[i].idB == goneId)
                     springs.erase(springs.begin() + i);
             }
+            // release any rope end hooked to the deleted force meter
+            for (auto& r : ropes) {
+                for (int e = 0; e < 2; e++) {
+                    if (r.ends[e].kind == ANCHOR_METER && r.ends[e].targetId == goneId) {
+                        r.ends[e].kind = ANCHOR_NONE;
+                        r.ends[e].targetId = -1;
+                    }
+                }
+            }
             for (int i = 0; i < entities.size(); i++) {
-                if (entities[i].id == selectedEntityId) { entities.erase(entities.begin() + i); break; }
+                if (entities[i].id == goneId) { entities.erase(entities.begin() + i); break; }
             }
             selectedEntityId = -1;
         }
@@ -1338,6 +1451,7 @@ void GameApp::Update(float dt, float playAreaRight)
     }
 
     UpdatePhysics(dt, playAreaRight);
+    UpdateMeterReadings();
 }
 
 void GameApp::UpdatePhysics(float dt, float playAreaRight)
@@ -2048,6 +2162,29 @@ void GameApp::DrawScene(float playAreaRight, float scrH, Vector2 mouse)
             DrawCircleLines((int)screenPos.x, (int)screenPos.y, e.radius * PPM + 4, GREEN);
             DrawCircleV(screenPos, e.radius * PPM, Fade(GREEN, 0.3f));
         }
+        else if (e.type == TYPE_FORCE_METER) {
+            // Top hook ring sits at screenPos; the body hangs below it.
+            DrawRingLines(screenPos, 5.0f, 8.0f, 0.0f, 360.0f, 20, isSelected ? WHITE : LIGHTGRAY);
+            float bodyW = e.width * PPM;
+            float bodyH = e.height * PPM;
+            Rectangle body = Rectangle{ screenPos.x - bodyW / 2.0f, screenPos.y + 10.0f, bodyW, bodyH - 14.0f };
+            DrawRectangleRounded(body, 0.18f, 6, Color{ 235, 240, 246, 255 });
+            DrawRectangleRoundedLinesEx(body, 0.18f, 6, 2.0f, isSelected ? WHITE : Color{ 70, 110, 140, 255 });
+            // scale ticks on the right edge
+            for (int k = 0; k <= 10; k++) {
+                float ty = body.y + 12.0f + (body.height - 26.0f) * (float)k / 10.0f;
+                float tw = (k % 5 == 0) ? 12.0f : 6.0f;
+                DrawLineEx(Vector2{ body.x + body.width - 4.0f, ty }, Vector2{ body.x + body.width - 4.0f - tw, ty }, 1.5f, Color{ 90, 100, 115, 255 });
+            }
+            // reading window
+            DrawRectangleRec(Rectangle{ body.x + 6.0f, body.y + 10.0f, body.width - 26.0f, 30.0f }, Color{ 30, 45, 60, 255 });
+            DrawRectangleLinesEx(Rectangle{ body.x + 6.0f, body.y + 10.0f, body.width - 26.0f, 30.0f }, 1.5f, SKYBLUE);
+            char reading[32];
+            snprintf(reading, sizeof(reading), "%.1f N", e.meterReading);
+            Vector2 rs = MeasureTextEx(font, reading, 18, 1);
+            DrawTextEx(font, reading, Vector2{ body.x + 6.0f + (body.width - 26.0f - rs.x) / 2.0f, body.y + 15.0f }, 18, 1, YELLOW);
+            DrawTextEx(font, "N", Vector2{ body.x + body.width - 20.0f, body.y + 48.0f }, 14, 1, DARKGRAY);
+        }
     }
 
     for (int i = 0; i < springs.size(); i++)
@@ -2099,9 +2236,11 @@ void GameApp::DrawScene(float playAreaRight, float scrH, Vector2 mouse)
         {
             int idx = (e == 0) ? 0 : n - 1;
             Vector2 sp = scr[idx];
-            if (r.ends[e].boardId != -1) {
+            if (r.ends[e].kind != ANCHOR_NONE) {
+                // hooked: cyan for a meter, yellow for a rope-to-rope link
+                Color hc = (r.ends[e].kind == ANCHOR_METER) ? Color{ 120, 205, 255, 255 } : Color{ 255, 200, 90, 255 };
                 DrawCircleV(sp, 5.0f, RAYWHITE);
-                DrawCircleLines((int)sp.x, (int)sp.y, 10.0f, Color{ 120, 205, 255, 255 });
+                DrawCircleLines((int)sp.x, (int)sp.y, 10.0f, hc);
             }
             else {
                 DrawCircleV(sp, 3.0f, Fade(GREEN, 0.85f));
@@ -2212,6 +2351,11 @@ void GameApp::DrawScene(float playAreaRight, float scrH, Vector2 mouse)
             DrawLineEx(Vector2{ mouse.x, mouse.y - 22.0f }, Vector2{ mouse.x, mouse.y - 6.0f }, 3.0f, Fade(LIGHTGRAY, 0.8f));
             DrawRectangleRounded(body, 0.25f, 6, Fade(Color{ 150, 162, 178, 255 }, 0.75f));
         }
+        else if (itemList[selectedItemIndex].type == ITEM_METER) {
+            DrawRingLines(mouse, 5.0f, 8.0f, 0.0f, 360.0f, 20, Fade(LIGHTGRAY, 0.8f));
+            DrawRectangleRounded(Rectangle{ mouse.x - 14.0f, mouse.y + 10.0f, 28.0f, 58.0f }, 0.18f, 6, Fade(Color{ 235, 240, 246, 255 }, 0.75f));
+            DrawRectangleRec(Rectangle{ mouse.x - 8.0f, mouse.y + 16.0f, 16.0f, 18.0f }, Fade(Color{ 30, 45, 60, 255 }, 0.85f));
+        }
         else
             DrawCircleV(mouse, 10, Fade(PURPLE, 0.6f));
     }
@@ -2252,6 +2396,11 @@ void GameApp::DrawUI(float playAreaRight, float scrH, Vector2 mouse)
         else if (itemList[i].type == ITEM_HOOK) {
             DrawCircleLines((int)(cellRect.x + 17), (int)(cellRect.y + 13), 4.0f, LIGHTGRAY);
             DrawRectangleRounded(Rectangle{ cellRect.x + 10.0f, cellRect.y + 18.0f, 14.0f, 14.0f }, 0.25f, 5, Color{ 150, 162, 178, 255 });
+        }
+        else if (itemList[i].type == ITEM_METER) {
+            DrawCircleLines((int)(cellRect.x + 17), (int)(cellRect.y + 7), 4.0f, LIGHTGRAY);
+            DrawRectangleRounded(Rectangle{ cellRect.x + 9.0f, cellRect.y + 12.0f, 16.0f, 22.0f }, 0.2f, 5, Color{ 235, 240, 246, 255 });
+            DrawRectangleRec(Rectangle{ cellRect.x + 11.0f, cellRect.y + 15.0f, 9.0f, 6.0f }, Color{ 30, 45, 60, 255 });
         }
         else
             DrawSpringOnly(Vector2{ cellRect.x + 8.0f, cellRect.y + 20.0f }, Vector2{ cellRect.x + 34.0f, cellRect.y + 20.0f }, 2.0f, PURPLE);
@@ -2356,9 +2505,9 @@ void GameApp::DrawUI(float playAreaRight, float scrH, Vector2 mouse)
         if (selR) {
             DrawTextEx(font, TextFormat("%d nodes  %.2fm", (int)selR->pos.size(), selR->length),
                 Vector2{ playAreaRight + 20.0f, selRopeStick.rect.y + 32.0f }, 15, 1, LIGHTGRAY);
-            DrawTextEx(font, selR->active ? "Hanging on boards" : "Held: drag an end",
+            DrawTextEx(font, selR->active ? "Hooked to meter / rope" : "Held: drag an end",
                 Vector2{ playAreaRight + 20.0f, selRopeStick.rect.y + 54.0f }, 15, 1, selR->active ? GREEN : ORANGE);
-            DrawTextEx(font, "onto a board to stick",
+            DrawTextEx(font, "onto a meter or rope end",
                 Vector2{ playAreaRight + 20.0f, selRopeStick.rect.y + 74.0f }, 15, 1, LIGHTGRAY);
         }
     }
