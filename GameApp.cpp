@@ -1132,9 +1132,10 @@ void GameApp::Update(float dt, float playAreaRight)
                 isHit = (fabsf(l.x) < e.width / 2 + 0.1f && fabsf(l.y) < 0.25f);
             }
             else if (e.type == TYPE_FORCE_METER) {
-                // pos is the top hook; body hangs below it
-                isHit = CheckCollisionPointRec(mouse, Rectangle{ eScreen.x - e.width * PPM / 2 - 6.0f,
-                    eScreen.y - 14.0f, e.width * PPM + 12.0f, e.height * PPM + 22.0f });
+                // pos is the bottom hook; the casing sits above it (plus the top ring)
+                float mw = fmaxf(e.width * PPM, 74.0f);
+                isHit = CheckCollisionPointRec(mouse, Rectangle{ eScreen.x - mw / 2 - 6.0f,
+                    eScreen.y - e.height * PPM - 22.0f, mw + 12.0f, e.height * PPM + 34.0f });
             }
             else {
                 isHit = CheckCollisionPointCircle(mouse, eScreen, e.radius * PPM + 15);
@@ -2163,27 +2164,45 @@ void GameApp::DrawScene(float playAreaRight, float scrH, Vector2 mouse)
             DrawCircleV(screenPos, e.radius * PPM, Fade(GREEN, 0.3f));
         }
         else if (e.type == TYPE_FORCE_METER) {
-            // Top hook ring sits at screenPos; the body hangs below it.
-            DrawRingLines(screenPos, 5.0f, 8.0f, 0.0f, 360.0f, 20, isSelected ? WHITE : LIGHTGRAY);
-            float bodyW = e.width * PPM;
+            // The hook (where ropes attach) sits at screenPos. The casing is
+            // drawn ABOVE the hook so a hanging rope never passes through it:
+            //   [ top ring ]
+            //   [  casing  ]   <- meter body, reading displayed here
+            //   [  hook O  ]   <- screenPos, ropes hook here and hang downward
+            float bodyW = fmaxf(e.width * PPM, 74.0f);   // wide enough for "100.0 N"
             float bodyH = e.height * PPM;
-            Rectangle body = Rectangle{ screenPos.x - bodyW / 2.0f, screenPos.y + 10.0f, bodyW, bodyH - 14.0f };
-            DrawRectangleRounded(body, 0.18f, 6, Color{ 235, 240, 246, 255 });
-            DrawRectangleRoundedLinesEx(body, 0.18f, 6, 2.0f, isSelected ? WHITE : Color{ 70, 110, 140, 255 });
+            Rectangle body = Rectangle{ screenPos.x - bodyW / 2.0f, screenPos.y - bodyH - 10.0f, bodyW, bodyH };
+            // top suspension ring above the casing
+            DrawRingLines(Vector2{ screenPos.x, body.y - 8.0f }, 5.0f, 8.0f, 0.0f, 360.0f, 20,
+                isSelected ? WHITE : LIGHTGRAY);
+            // casing
+            DrawRectangleRounded(body, 0.14f, 6, Color{ 235, 240, 246, 255 });
+            DrawRectangleRoundedLinesEx(body, 0.14f, 6, 2.0f, isSelected ? WHITE : Color{ 70, 110, 140, 255 });
             // scale ticks on the right edge
             for (int k = 0; k <= 10; k++) {
-                float ty = body.y + 12.0f + (body.height - 26.0f) * (float)k / 10.0f;
+                float ty = body.y + 44.0f + (body.height - 54.0f) * (float)k / 10.0f;
                 float tw = (k % 5 == 0) ? 12.0f : 6.0f;
                 DrawLineEx(Vector2{ body.x + body.width - 4.0f, ty }, Vector2{ body.x + body.width - 4.0f - tw, ty }, 1.5f, Color{ 90, 100, 115, 255 });
             }
-            // reading window
-            DrawRectangleRec(Rectangle{ body.x + 6.0f, body.y + 10.0f, body.width - 26.0f, 30.0f }, Color{ 30, 45, 60, 255 });
-            DrawRectangleLinesEx(Rectangle{ body.x + 6.0f, body.y + 10.0f, body.width - 26.0f, 30.0f }, 1.5f, SKYBLUE);
+            // reading window: dark navy background, bright CYAN digits (yellow is
+            // used by rope-length labels, white by object labels - cyan avoids both)
+            Rectangle win = Rectangle{ body.x + 5.0f, body.y + 6.0f, body.width - 10.0f, 32.0f };
+            DrawRectangleRounded(win, 0.12f, 5, Color{ 14, 26, 38, 255 });
+            DrawRectangleRoundedLinesEx(win, 0.12f, 5, 2.0f, Color{ 90, 210, 255, 255 });
             char reading[32];
-            snprintf(reading, sizeof(reading), "%.1f N", e.meterReading);
-            Vector2 rs = MeasureTextEx(font, reading, 18, 1);
-            DrawTextEx(font, reading, Vector2{ body.x + 6.0f + (body.width - 26.0f - rs.x) / 2.0f, body.y + 15.0f }, 18, 1, YELLOW);
-            DrawTextEx(font, "N", Vector2{ body.x + body.width - 20.0f, body.y + 48.0f }, 14, 1, DARKGRAY);
+            snprintf(reading, sizeof(reading), "%.1f", e.meterReading);
+            int rfs = 19;
+            Vector2 rs = MeasureTextEx(font, reading, rfs, 1);
+            Vector2 un = MeasureTextEx(font, "N", 14, 1);
+            float totalW = rs.x + 4.0f + un.x;
+            float sx = win.x + (win.width - totalW) / 2.0f;
+            DrawTextEx(font, reading, Vector2{ sx, win.y + 5.0f }, rfs, 1, Color{ 130, 240, 255, 255 });
+            DrawTextEx(font, "N", Vector2{ sx + rs.x + 4.0f, win.y + 10.0f }, 14, 1, Color{ 130, 240, 255, 255 });
+            // unit label under the window
+            DrawTextEx(font, "newton", Vector2{ body.x + 8.0f, body.y + 41.0f }, 11, 1, Color{ 110, 125, 140, 255 });
+            // bottom hook ring at screenPos - ropes hook here and hang downward
+            DrawRingLines(screenPos, 5.0f, 8.0f, 0.0f, 360.0f, 20, isSelected ? WHITE : Color{ 205, 225, 245, 255 });
+            DrawCircleV(screenPos, 2.0f, Color{ 205, 225, 245, 255 });
         }
     }
 
@@ -2352,9 +2371,11 @@ void GameApp::DrawScene(float playAreaRight, float scrH, Vector2 mouse)
             DrawRectangleRounded(body, 0.25f, 6, Fade(Color{ 150, 162, 178, 255 }, 0.75f));
         }
         else if (itemList[selectedItemIndex].type == ITEM_METER) {
-            DrawRingLines(mouse, 5.0f, 8.0f, 0.0f, 360.0f, 20, Fade(LIGHTGRAY, 0.8f));
-            DrawRectangleRounded(Rectangle{ mouse.x - 14.0f, mouse.y + 10.0f, 28.0f, 58.0f }, 0.18f, 6, Fade(Color{ 235, 240, 246, 255 }, 0.75f));
-            DrawRectangleRec(Rectangle{ mouse.x - 8.0f, mouse.y + 16.0f, 16.0f, 18.0f }, Fade(Color{ 30, 45, 60, 255 }, 0.85f));
+            // hook at mouse (bottom); casing above it
+            DrawRingLines(mouse, 5.0f, 8.0f, 0.0f, 360.0f, 20, Fade(LIGHTGRAY, 0.9f));
+            DrawRectangleRounded(Rectangle{ mouse.x - 18.0f, mouse.y - 60.0f, 36.0f, 52.0f }, 0.14f, 6, Fade(Color{ 235, 240, 246, 255 }, 0.75f));
+            DrawRectangleRounded(Rectangle{ mouse.x - 15.0f, mouse.y - 56.0f, 30.0f, 20.0f }, 0.12f, 5, Fade(Color{ 14, 26, 38, 255 }, 0.9f));
+            DrawRingLines(Vector2{ mouse.x, mouse.y - 66.0f }, 4.0f, 6.0f, 0.0f, 360.0f, 16, Fade(LIGHTGRAY, 0.8f));
         }
         else
             DrawCircleV(mouse, 10, Fade(PURPLE, 0.6f));
@@ -2398,9 +2419,11 @@ void GameApp::DrawUI(float playAreaRight, float scrH, Vector2 mouse)
             DrawRectangleRounded(Rectangle{ cellRect.x + 10.0f, cellRect.y + 18.0f, 14.0f, 14.0f }, 0.25f, 5, Color{ 150, 162, 178, 255 });
         }
         else if (itemList[i].type == ITEM_METER) {
-            DrawCircleLines((int)(cellRect.x + 17), (int)(cellRect.y + 7), 4.0f, LIGHTGRAY);
-            DrawRectangleRounded(Rectangle{ cellRect.x + 9.0f, cellRect.y + 12.0f, 16.0f, 22.0f }, 0.2f, 5, Color{ 235, 240, 246, 255 });
-            DrawRectangleRec(Rectangle{ cellRect.x + 11.0f, cellRect.y + 15.0f, 9.0f, 6.0f }, Color{ 30, 45, 60, 255 });
+            // mini meter: casing on top, hook at bottom
+            DrawRingLines(Vector2{ cellRect.x + 17, cellRect.y + 4 }, 3.0f, 5.0f, 0.0f, 360.0f, 12, LIGHTGRAY);
+            DrawRectangleRounded(Rectangle{ cellRect.x + 8.0f, cellRect.y + 10.0f, 18.0f, 22.0f }, 0.16f, 5, Color{ 235, 240, 246, 255 });
+            DrawRectangleRounded(Rectangle{ cellRect.x + 10.0f, cellRect.y + 12.0f, 14.0f, 8.0f }, 0.12f, 4, Color{ 14, 26, 38, 255 });
+            DrawCircleLines((int)(cellRect.x + 17), (int)(cellRect.y + 35), 3.0f, LIGHTGRAY);
         }
         else
             DrawSpringOnly(Vector2{ cellRect.x + 8.0f, cellRect.y + 20.0f }, Vector2{ cellRect.x + 34.0f, cellRect.y + 20.0f }, 2.0f, PURPLE);
