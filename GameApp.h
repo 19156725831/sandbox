@@ -58,13 +58,20 @@ struct RopeEnd {
 // with a fixed initial length. Ends hook to meters / other ropes, never boards.
 struct Rope {
     int id = 0;
-    float length = 2.5f;        // initial (rest) length, metres
+    float length = 3.0f;        // initial (rest) length, metres
     float segLen = 0.2f;        // current distance kept between two nodes
     float stickRadius = 0.22f;  // how close an end must get to hook something
     bool active = false;        // becomes dynamic once an end is hooked
     RopeEnd ends[2];
     std::vector<Vector2> pos;
     std::vector<Vector2> prev;
+    std::vector<float> segLambda;   // XPBD constraint multiplier per segment (tension source)
+    std::vector<float> segTension;  // measured tension per segment, newtons
+    float solvedTension = 0.0f;     // network solution: tension of this whole rope
+    bool touching = false;          // 本帧是否压在地面/木板/方块上（压着就不能用自由悬挂解）
+    float endLock[2] = { 0.0f, 0.0f };  // 刚被拉开的那一头，短时间内不许重新粘上去
+    float knotWindow[2] = { 0.0f, 0.0f };  // 绳头刚被松手的一小段时间内才允许和别的绳头打死结
+    std::vector<Vector2> lastFrame;     // 上一次物理步开始时的节点位置，用来限制一帧内的位移
 };
 
 // A hook weight (钩码) that can hang on a rope.
@@ -112,14 +119,22 @@ private:
     HookWeight* FindHookById(int id);
     Vector2 BoardLocalToWorld(const Entity& b, Vector2 local);
     Vector2 BoardWorldToLocal(const Entity& b, Vector2 world);
-    bool TryHookRopeEnd(int ropeIdx, int endIdx);
+    bool TryHookRopeEnd(int ropeIdx, int endIdx, bool allowRopeKnot = true);
+    void BreakKnotEnd(int ropeIdx, int endIdx);   // 把绳端从死结里松开（双方都要松开）
+    void ClampMeterToRopes(int meterId);
     Vector2 RopeAnchorPos(const RopeEnd& e, bool* valid);
-    float ComputeRopeEndTension(int ropeIdx, int endIdx);
+    // 注意：已删除 ComputeRopeEndTension 的声明（死代码清理）
+    void SolveRopeNetwork();
+    void ApplyIdealHanging(float dt);
     void UpdateMeterReadings();
     bool FindRopePoint(Vector2 p, float maxDist, int* ropeId, int* seg, float* t, Vector2* closest);
     void ResampleRope(Rope& r, int segs);
+    void ClampRopeLengths(Rope& r);
+    void ClampAllRopes();
+    bool RopeIsSlack(const Rope& r);
     void UpdateRopes(float dt);
     void StepRope(int ropeIdx, float dt);
+    void SolveKnots(int passes = 6);
     void UpdateHooks(float dt);
     void ClearSelection();
 
@@ -142,6 +157,7 @@ private:
     float itemListScroll = 0.0f;
     bool isDraggingItem = false;
     Vector2 dragStartPos = { 0, 0 };
+    Vector2 meterGrabOffset = { 0, 0 };   // keep the grabbed point fixed when dragging a force meter
     std::vector<ItemDef> itemList;
     int lastSelectedId = -999;
     int lastRopeId = -999;
@@ -162,7 +178,7 @@ private:
     float editBoardAngle = 90.0f;
     float editBoardLen = 2.5f;
     float editBoardMu = 0.5f;
-    float editRopeLen = 2.5f;
+    float editRopeLen = 3.0f;
     float editRopeStick = 0.22f;
     float editHookMass = 2.0f;
 

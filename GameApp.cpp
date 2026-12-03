@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <algorithm>
 
 GameApp::GameApp()
 {
@@ -96,44 +97,14 @@ void GameApp::DrawSpringOnly(Vector2 start, Vector2 end, float thick, Color colo
     }
 }
 
-// Draw a rope as a twisted cord: a dark core, a lighter body and diagonal
-// fibre ticks, so it no longer looks like a smooth tube.
 static void DrawRopeShape(const std::vector<Vector2>& pts, bool selected)
 {
     if (pts.size() < 2) return;
-
-    Color edge = selected ? Color{ 255, 210, 150, 255 } : Color{ 74, 52, 22, 255 };
-    Color core = selected ? Color{ 255, 248, 232, 255 } : Color{ 208, 170, 105, 255 };
-    Color tick = selected ? Color{ 240, 205, 150, 255 } : Color{ 150, 111, 58, 255 };
-
+    Color edge = selected ? Color{ 255, 210, 150, 255 } : Color{ 92, 66, 30, 255 };
+    Color core = selected ? Color{ 255, 248, 232, 255 } : Color{ 214, 178, 112, 255 };
     for (size_t i = 0; i + 1 < pts.size(); i++) {
-        DrawLineEx(pts[i], pts[i + 1], selected ? 9.0f : 8.0f, edge);
-        DrawLineEx(pts[i], pts[i + 1], selected ? 6.0f : 5.0f, core);
-    }
-
-    // diagonal fibre ticks give the twisted look
-    float acc = 0.0f;
-    float nextTick = 3.0f;
-    const float spacing = 10.0f;
-    for (size_t i = 0; i + 1 < pts.size(); i++)
-    {
-        Vector2 a = pts[i], b = pts[i + 1];
-        Vector2 d = { b.x - a.x, b.y - a.y };
-        float dl = sqrtf(d.x * d.x + d.y * d.y);
-        if (dl < 0.0001f) continue;
-        Vector2 t = { d.x / dl, d.y / dl };
-        Vector2 n = { -t.y, t.x };
-        while (nextTick <= acc + dl)
-        {
-            float local = nextTick - acc;
-            Vector2 p = { a.x + t.x * local, a.y + t.y * local };
-            float w = selected ? 3.2f : 2.9f;
-            DrawLineEx(Vector2{ p.x - n.x * w + t.x * 1.7f, p.y - n.y * w + t.y * 1.7f },
-                Vector2{ p.x + n.x * w - t.x * 1.7f, p.y + n.y * w - t.y * 1.7f },
-                1.5f, tick);
-            nextTick += spacing;
-        }
-        acc += dl;
+        DrawLineEx(pts[i], pts[i + 1], selected ? 7.0f : 6.0f, edge);
+        DrawLineEx(pts[i], pts[i + 1], selected ? 4.0f : 3.0f, core);
     }
 }
 
@@ -164,6 +135,14 @@ void GameApp::DrawForceDot(Font font, Vector2 center, ForceVisual f, int slot, i
     DrawTextEx(font, text, textPos, 15, 1, f.color);
 }
 
+static float SafeParseInputBox(const InputBox& box)
+{
+    float v = (float)atof(box.text);
+    if (strstr(box.label, "Mass") && v <= 0.01f) v = 0.01f;
+    if (strstr(box.label, "Gravity") && v < 0.0f) v = 0.0f;
+    return v;
+}
+
 void GameApp::UpdateInputBox(InputBox& box, Vector2 mouse)
 {
     if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON))
@@ -172,7 +151,7 @@ void GameApp::UpdateInputBox(InputBox& box, Vector2 mouse)
         {
             if (activeInput != &box) {
                 if (activeInput && activeInput->valuePtr)
-                    *(activeInput->valuePtr) = (float)atof(activeInput->text);
+                    *(activeInput->valuePtr) = SafeParseInputBox(*activeInput);
                 activeInput = &box;
                 box.isActive = true;
                 box.text[0] = '\0';
@@ -180,7 +159,7 @@ void GameApp::UpdateInputBox(InputBox& box, Vector2 mouse)
         }
         else {
             if (box.isActive) {
-                if (box.valuePtr) *(box.valuePtr) = (float)atof(box.text);
+                if (box.valuePtr) *(box.valuePtr) = SafeParseInputBox(box);
                 box.isActive = false;
                 if (activeInput == &box) activeInput = nullptr;
             }
@@ -202,8 +181,8 @@ void GameApp::UpdateInputBox(InputBox& box, Vector2 mouse)
             int len = (int)strlen(box.text);
             if (len > 0) box.text[len - 1] = '\0';
         }
-        if (IsKeyPressed(KEY_ENTER)) {
-            if (box.valuePtr) *(box.valuePtr) = (float)atof(box.text);
+        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_ESCAPE)) {
+            if (box.valuePtr) *(box.valuePtr) = SafeParseInputBox(box);
             box.isActive = false;
             if (activeInput == &box) activeInput = nullptr;
         }
@@ -217,14 +196,10 @@ void GameApp::UpdateInputBox(InputBox& box, Vector2 mouse)
                 snprintf(temp, sizeof(temp), "%.2f", *(box.valuePtr));
             else
                 snprintf(temp, sizeof(temp), "%.1f", *(box.valuePtr));
-            if (strcmp(box.text, temp) != 0) strcpy(box.text, temp);
+            if (strcmp(box.text, temp) != 0) snprintf(box.text, sizeof(box.text), "%s", temp);
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-//  Rope + hook weight
-// ---------------------------------------------------------------------------
 
 static inline Vector2 VAdd(Vector2 a, Vector2 b) { return Vector2{ a.x + b.x, a.y + b.y }; }
 static inline Vector2 VSub(Vector2 a, Vector2 b) { return Vector2{ a.x - b.x, a.y - b.y }; }
@@ -232,12 +207,12 @@ static inline Vector2 VMul(Vector2 a, float s) { return Vector2{ a.x * s, a.y * 
 static inline float VLen(Vector2 a) { return sqrtf(a.x * a.x + a.y * a.y); }
 static inline float VDot(Vector2 a, Vector2 b) { return a.x * b.x + a.y * b.y; }
 
-static const float ROPE_TOTAL_MASS = 0.30f;   // kg for the whole rope
-static const float ROPE_NODE_RADIUS = 0.02f;  // m
-static const float HOOK_SNAP_RADIUS = 0.30f;  // m, how close a hook must be to grab a rope
-static const float ROPE_MAX_SPEED = 12.0f;    // m/s
+static const float ROPE_TOTAL_MASS = 0.05f;
+static const float ROPE_NODE_RADIUS = 0.02f;
+static const float HOOK_SNAP_RADIUS = 0.45f;
+static const float ROPE_MAX_SPEED = 12.0f;
+static const float ROPE_COMPLIANCE = 1.0e-7f;
 
-// Map a 0..1 position along the rope onto (segment index, fraction in segment).
 static void RopeParam(const Rope& r, float u, int* seg, float* t)
 {
     int n = (int)r.pos.size();
@@ -253,10 +228,6 @@ static void RopeParam(const Rope& r, float u, int* seg, float* t)
     *t = tt;
 }
 
-// Does the segment a->b enter the board's oriented box? If so, gives the entry
-// point. Used so a dragged rope node cannot be flicked across a board in one
-// frame (it would leave both ends pinned on opposite sides, i.e. a rope that
-// visually passes through the board).
 static bool SegmentEntersBoard(Vector2 a, Vector2 b, const Entity& board, Vector2* entry)
 {
     float ang = board.angle * DEG2RAD;
@@ -343,8 +314,6 @@ Vector2 GameApp::BoardWorldToLocal(const Entity& b, Vector2 world)
     return Vector2{ rel.x * ca + rel.y * sa, -rel.x * sa + rel.y * ca };
 }
 
-// Where a rope anchor currently sits in world space. A meter anchors at its
-// top hook; a rope end anchors at the matching end node of the target rope.
 Vector2 GameApp::RopeAnchorPos(const RopeEnd& e, bool* valid)
 {
     if (valid) *valid = false;
@@ -367,9 +336,7 @@ Vector2 GameApp::RopeAnchorPos(const RopeEnd& e, bool* valid)
     return Vector2{ 0.0f, 0.0f };
 }
 
-// Try to hook one end of a rope onto the nearest force-meter hook or the end
-// of a DIFFERENT rope. The two ends of the same rope can never hook each other.
-bool GameApp::TryHookRopeEnd(int ropeIdx, int endIdx)
+bool GameApp::TryHookRopeEnd(int ropeIdx, int endIdx, bool allowRopeKnot)
 {
     if (ropeIdx < 0 || ropeIdx >= (int)ropes.size()) return false;
     Rope& r = ropes[ropeIdx];
@@ -386,7 +353,6 @@ bool GameApp::TryHookRopeEnd(int ropeIdx, int endIdx)
     int bestEnd = 0;
     Vector2 bestPos = p;
 
-    // force-meter hooks
     for (auto& m : entities)
     {
         if (m.type != TYPE_FORCE_METER) continue;
@@ -394,9 +360,9 @@ bool GameApp::TryHookRopeEnd(int ropeIdx, int endIdx)
         if (d <= best) { best = d; bestKind = ANCHOR_METER; bestTargetId = m.id; bestEnd = 0; bestPos = m.pos; }
     }
 
-    // ends of other ropes (skip this rope entirely -> no self-hooking)
     for (auto& other : ropes)
     {
+        if (!allowRopeKnot) break;             // 拖动途中不许和别的绳头自动打结（松手时才打）
         if (other.id == r.id) continue;
         int on = (int)other.pos.size();
         if (on < 2) continue;
@@ -413,50 +379,408 @@ bool GameApp::TryHookRopeEnd(int ropeIdx, int endIdx)
     r.ends[endIdx].kind = bestKind;
     r.ends[endIdx].targetId = bestTargetId;
     r.ends[endIdx].targetEnd = bestEnd;
+    if (bestKind == ANCHOR_ROPE)
+    {
+        // 死结必须是双向的：对方那一头也要记住“我系在这根绳的这一头”。
+        // 否则结点分组里只有一头，另一端会被当成“钉死在半空的点”，绳子根本不受力。
+        for (auto& o : ropes)
+        {
+            if (o.id != bestTargetId) continue;
+            if (o.ends[bestEnd].kind == ANCHOR_NONE)
+            {
+                o.ends[bestEnd].kind = ANCHOR_ROPE;
+                o.ends[bestEnd].targetId = r.id;
+                o.ends[bestEnd].targetEnd = endIdx;
+                o.endLock[bestEnd] = 0.0f;
+            }
+            break;
+        }
+    }
     flashes.push_back({ bestPos, 0.3f });
     return true;
 }
 
-// Tension pulling on one hooked end of a rope. Hook weights hanging on the
-// rope contribute their weight; weights split between the two ends by where
-// they sit along the rope (u). Rope self-weight is split evenly.
-float GameApp::ComputeRopeEndTension(int ropeIdx, int endIdx)
+// 解开一头死结：自己和对方那一头都松成自由端，并给一小段“别又粘回去”的时间
+void GameApp::BreakKnotEnd(int ropeIdx, int endIdx)
 {
-    if (ropeIdx < 0 || ropeIdx >= (int)ropes.size()) return 0.0f;
+    if (ropeIdx < 0 || ropeIdx >= (int)ropes.size()) return;
     Rope& r = ropes[ropeIdx];
-
-    int hooked = 0;
-    for (int e = 0; e < 2; e++) if (r.ends[e].kind != ANCHOR_NONE) hooked++;
-    if (hooked == 0) return 0.0f;
-
-    float tension = 0.5f * ROPE_TOTAL_MASS * world.gravity;
-    for (auto& h : hookWeights)
+    // 把“这一个结”里的所有绳头一起松开：结点是大家共用的一个点，
+    // 只松开一头、别的头还指着这个点，那根绳就会吊在半空里。
+    std::vector<int> gr, ge;
+    gr.push_back(ropeIdx); ge.push_back(endIdx);
+    bool grew = true;
+    while (grew)
     {
-        if (h.ropeId != r.id) continue;
-        float w = h.mass * world.gravity;
-        float share = (hooked == 1) ? 1.0f : ((endIdx == 0) ? (1.0f - h.u) : h.u);
-        tension += w * share;
+        grew = false;
+        for (int ri = 0; ri < (int)ropes.size(); ri++)
+        {
+            Rope& o = ropes[ri];
+            for (int e = 0; e < 2; e++)
+            {
+                if (o.ends[e].kind != ANCHOR_ROPE) continue;
+                bool inGroup = false;
+                for (size_t k = 0; k < gr.size(); k++)
+                    if (gr[k] == ri && ge[k] == e) { inGroup = true; break; }
+                if (inGroup) continue;
+
+                bool join = false;
+                // 它指着的头已经在组里
+                for (size_t k = 0; k < gr.size() && !join; k++)
+                    if (o.ends[e].targetId == ropes[gr[k]].id && o.ends[e].targetEnd == ge[k]) join = true;
+                // 或者组里的某个头指着它
+                for (size_t k = 0; k < gr.size() && !join; k++)
+                {
+                    Rope& mr = ropes[gr[k]];
+                    if (mr.ends[ge[k]].kind == ANCHOR_ROPE && mr.ends[ge[k]].targetId == o.id
+                        && mr.ends[ge[k]].targetEnd == e) join = true;
+                }
+                if (join) { gr.push_back(ri); ge.push_back(e); grew = true; }
+            }
+        }
     }
-    return tension;
+    for (size_t k = 0; k < gr.size(); k++)
+    {
+        Rope& o = ropes[gr[k]];
+        o.ends[ge[k]].kind = ANCHOR_NONE;
+        o.ends[ge[k]].targetId = -1;
+        o.ends[ge[k]].targetEnd = 0;
+        o.endLock[ge[k]] = 0.45f;
+        o.knotWindow[ge[k]] = 0.0f;
+    }
 }
 
-// Refresh every force meter's displayed reading from the rope ends hooked to it.
+void GameApp::ClampMeterToRopes(int meterId)
+{
+    Entity* m = FindEntityById(meterId);
+    if (!m || m->type != TYPE_FORCE_METER) return;
+
+    for (int pass = 0; pass < 4; pass++)
+    {
+        for (auto& r : ropes)
+        {
+            int myEnd = -1, otherEnd = -1;
+            for (int e = 0; e < 2; e++)
+            {
+                if (r.ends[e].kind == ANCHOR_METER && r.ends[e].targetId == meterId)
+                {
+                    myEnd = e; otherEnd = 1 - e; break;
+                }
+            }
+            if (myEnd < 0 || r.ends[otherEnd].kind != ANCHOR_METER) continue;
+
+            bool valid = false;
+            Vector2 anchor = RopeAnchorPos(r.ends[otherEnd], &valid);
+            if (!valid) continue;
+
+            Vector2 d = VSub(m->pos, anchor);
+            float dist = VLen(d);
+            float maxLen = r.length * 1.005f;
+            if (dist > maxLen && dist > 1e-6f)
+                m->pos = VAdd(anchor, VMul(d, maxLen / dist));
+        }
+    }
+}
+
+void GameApp::SolveRopeNetwork()
+{
+    const int cols = (int)ropes.size();
+    for (auto& r : ropes) r.solvedTension = 0.0f;
+    if (cols == 0) return;
+
+    auto unit = [](Vector2 v) -> Vector2 {
+        float l = VLen(v);
+        return (l > 1e-6f) ? VMul(v, 1.0f / l) : Vector2{ 0.0f, 0.0f };
+        };
+
+    struct NetNode {
+        std::vector<std::pair<int, Vector2>> coeff;
+        Vector2 rhs = { 0.0f, 0.0f };
+    };
+    std::vector<NetNode> nodes;
+    auto addNode = [&]() -> int { nodes.push_back(NetNode()); return (int)nodes.size() - 1; };
+
+    // 绳 id -> 下标（rope 的 id 由 nextId 分配，和有绳数量无关，不能再拿 id 直接当下标）
+    int maxRopeId = -1;
+    for (auto& r : ropes) if (r.id > maxRopeId) maxRopeId = r.id;
+    std::vector<int> ropeSlot((size_t)maxRopeId + 1, -1);
+    for (int i = 0; i < cols; i++) ropeSlot[ropes[i].id] = i;
+    auto ropeIndex = [&](int id) -> int {
+        if (id < 0 || id > maxRopeId) return -1;
+        return ropeSlot[id];
+        };
+
+    int M = cols * 2;
+    std::vector<int> parent(M);
+    for (int i = 0; i < M; i++) parent[i] = i;
+    auto find = [&](int x) {
+        while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+        return x;
+        };
+    auto unite = [&](int a, int b) { parent[find(a)] = find(b); };
+    for (int ri = 0; ri < cols; ri++)
+        for (int e = 0; e < 2; e++)
+        {
+            if (ropes[ri].ends[e].kind != ANCHOR_ROPE) continue;
+            int other = ropeIndex(ropes[ri].ends[e].targetId);
+            if (other < 0 || other == ri) continue;
+            unite(ri * 2 + e, other * 2 + (ropes[ri].ends[e].targetEnd == 0 ? 0 : 1));
+        }
+
+    std::vector<std::vector<std::pair<int, int>>> groups(M);
+    for (int ri = 0; ri < cols; ri++)
+        for (int e = 0; e < 2; e++)
+        {
+            if (ropes[ri].ends[e].kind != ANCHOR_ROPE) continue;
+            int other = ropeIndex(ropes[ri].ends[e].targetId);
+            if (other < 0 || other == ri) continue;
+            groups[find(ri * 2 + e)].push_back({ ri, e });
+        }
+
+    for (auto& g : groups)
+    {
+        if (g.size() < 2) continue;
+        Vector2 kp = { 0.0f, 0.0f };
+        int cnt = 0;
+        for (auto& mem : g)
+        {
+            Rope& r = ropes[mem.first];
+            int n = (int)r.pos.size();
+            if (n < 2) continue;
+            kp = VAdd(kp, r.pos[mem.second == 0 ? 0 : n - 1]);
+            cnt++;
+        }
+        if (cnt < 2) continue;
+        kp = VMul(kp, 1.0f / (float)cnt);
+        int ni = addNode();
+        // 死结：结点无质量，各绳对该结点的拉力矢量之和为零 Σ T·û = 0
+        for (auto& mem : g)
+        {
+            Rope& r = ropes[mem.first];
+            int n = (int)r.pos.size();
+            if (n < 2) continue;
+            if (RopeIsSlack(r)) continue;   // 松绳不出力，不能出现在结点方程里
+            int far = (mem.second == 0) ? n - 1 : 0;
+            // 轻绳绷紧时就是一条直线，它对结点的拉力方向就是“结点指向绳的另一端”。
+            // 以前取的是挨着结点的那个节点方向，离散链略弯时方向就偏，解出的张力能差 10%。
+            Vector2 dir = unit(VSub(r.pos[far], kp));
+            if (VLen(dir) < 1e-6f) continue;
+            nodes[ni].coeff.push_back({ mem.first, dir });
+        }
+        nodes[ni].rhs = { 0.0f, 0.0f };
+    }
+
+    // ---- 钩码挂点：理想轻绳张力处处相等，钩码处按矢量平衡确定张力 ----
+    for (int ri = 0; ri < cols; ri++)
+    {
+        Rope& r = ropes[ri];
+        int n = (int)r.pos.size();
+        if (n < 2) continue;
+
+        bool end0Sup = (r.ends[0].kind != ANCHOR_NONE);
+        bool end1Sup = (r.ends[1].kind != ANCHOR_NONE);
+        if (!end0Sup && !end1Sup) continue;   // 两端都没有固定点：轻绳不承力
+
+        struct AttachPt { float u; Vector2 p; int hw; };
+        std::vector<AttachPt> pts;
+        if (end0Sup) pts.push_back({ 0.0f, r.pos[0], -1 });
+        for (int hi = 0; hi < (int)hookWeights.size(); hi++)
+        {
+            HookWeight& h = hookWeights[hi];
+            if (h.ropeId != r.id) continue;
+            pts.push_back({ fmaxf(0.0f, fminf(1.0f, h.u)), h.pos, hi });
+        }
+        if (end1Sup) pts.push_back({ 1.0f, r.pos[n - 1], -1 });
+        std::sort(pts.begin(), pts.end(), [](const AttachPt& a, const AttachPt& b) { return a.u < b.u; });
+
+        for (size_t k = 0; k < pts.size(); k++)
+        {
+            if (pts[k].hw < 0) continue;
+            HookWeight& h = hookWeights[pts[k].hw];
+            Vector2 c = { 0.0f, 0.0f };
+            int sides = 0;
+
+            // 只有通向“已固定绳端”的一侧才有张力；自由下垂的那一侧张力为 0
+            if (k > 0 && end0Sup)
+            {
+                Vector2 d = unit(VSub(pts[k - 1].p, pts[k].p));
+                if (VLen(d) > 1e-6f) { c = VAdd(c, d); sides++; }
+            }
+            if (k + 1 < pts.size() && end1Sup)
+            {
+                Vector2 d = unit(VSub(pts[k + 1].p, pts[k].p));
+                if (VLen(d) > 1e-6f) { c = VAdd(c, d); sides++; }
+            }
+            if (sides == 0) continue;
+
+            // 平衡：T·(û₁+û₂) 必须竖直向上、大小等于钩码重力（绳自重为 0）
+            int ni = addNode();
+            nodes[ni].coeff.push_back({ ri, c });
+            nodes[ni].rhs = { 0.0f, h.mass * world.gravity };
+        }
+    }
+
+    if (nodes.empty()) return;
+
+    std::vector<std::vector<double>> A(cols, std::vector<double>(cols, 0.0));
+    std::vector<double> b(cols, 0.0);
+    for (auto& nd : nodes)
+    {
+        for (auto& ca : nd.coeff)
+            for (auto& cb : nd.coeff)
+                A[ca.first][cb.first] += (double)(ca.second.x * cb.second.x + ca.second.y * cb.second.y);
+        for (auto& ca : nd.coeff)
+            b[ca.first] += (double)(ca.second.x * nd.rhs.x + ca.second.y * nd.rhs.y);
+    }
+    for (int i = 0; i < cols; i++) A[i][i] += 1e-6;
+
+    for (int col = 0; col < cols; col++)
+    {
+        int piv = col;
+        for (int r2 = col + 1; r2 < cols; r2++)
+            if (fabs(A[r2][col]) > fabs(A[piv][col])) piv = r2;
+        if (fabs(A[piv][col]) < 1e-12) continue;
+        if (piv != col) { std::swap(A[piv], A[col]); std::swap(b[piv], b[col]); }
+        double d = A[col][col];
+        for (int j = col; j < cols; j++) A[col][j] /= d;
+        b[col] /= d;
+        for (int i = 0; i < cols; i++)
+        {
+            if (i == col) continue;
+            double f = A[i][col];
+            if (fabs(f) < 1e-15) continue;
+            for (int j = col; j < cols; j++) A[i][j] -= f * A[col][j];
+            b[i] -= f * b[col];
+        }
+    }
+    for (int i = 0; i < cols; i++)
+    {
+        float T = (float)b[i];
+        if (T < 0.0f) T = 0.0f;          // 绳只能拉、不能推
+        if (T > 1.0e5f) T = 1.0e5f;
+        ropes[i].solvedTension = T;
+    }
+}
+
+// 理想模型：一根绳、一个钩码、两端都固定在测力计上时，平衡形状是唯一的——
+// 钩码停在“以两测力计为焦点、绳长为长轴”的椭圆最低点，绳就是两条直线段。
+// 直接把这一支精确解写回去，避免离散链把折角磨圆、让几何和示数都出现偏差。
+void GameApp::ApplyIdealHanging(float dt)
+{
+    for (auto& r : ropes)
+    {
+        if (r.pos.size() < 2 || r.touching) continue;
+        if (ropeDragRopeIdx >= 0 && ropeDragRopeIdx < (int)ropes.size() && &r == &ropes[ropeDragRopeIdx]) continue;
+        if (r.ends[0].kind != ANCHOR_METER || r.ends[1].kind != ANCHOR_METER) continue;
+
+        int hookCount = 0;
+        HookWeight* hook = nullptr;
+        for (auto& h : hookWeights)
+        {
+            if (h.ropeId != r.id) continue;
+            hookCount++;
+            hook = &h;
+        }
+        if (hookCount != 1 || !hook || hook->dragging) continue;
+
+        Entity* m0 = FindEntityById(r.ends[0].targetId);
+        Entity* m1 = FindEntityById(r.ends[1].targetId);
+        if (!m0 || !m1) continue;
+
+        Vector2 A = m0->pos, B = m1->pos;
+        Vector2 ab = VSub(B, A);
+        float span = VLen(ab);
+        float L = r.length;
+        if (span > L * 1.0005f) continue;
+
+        Vector2 e1 = (span > 1e-6f) ? VMul(ab, 1.0f / span) : Vector2{ 1.0f, 0.0f };
+        Vector2 e2 = Vector2{ -e1.y, e1.x };
+        float a = L * 0.5f;
+        float c = span * 0.5f;
+        float b2 = a * a - c * c;
+        if (b2 < 1.0e-6f) continue;   // 绳已被拉直，交给离散解
+        float b = sqrtf(b2);
+        Vector2 C = VMul(VAdd(A, B), 0.5f);
+
+        // 椭圆参数点 P(θ) = C + a cosθ·e1 + b sinθ·e2，取 y 最小的那个（最低点）
+        float th = atan2f(b * e2.y, a * e1.y);
+        Vector2 P1 = VAdd(C, VAdd(VMul(e1, a * cosf(th)), VMul(e2, b * sinf(th))));
+        Vector2 P2 = VAdd(C, VAdd(VMul(e1, -a * cosf(th)), VMul(e2, -b * sinf(th))));
+        Vector2 P = (P1.y <= P2.y) ? P1 : P2;
+
+        float l1 = VLen(VSub(P, A));
+        float l2 = VLen(VSub(B, P));
+        float total = l1 + l2;
+        if (total < 1.0e-5f) continue;
+
+        int n = (int)r.pos.size();
+        Vector2 d1 = VMul(VSub(P, A), 1.0f / fmaxf(l1, 1.0e-6f));
+        Vector2 d2 = VMul(VSub(B, P), 1.0f / fmaxf(l2, 1.0e-6f));
+        // 折点处必须正好落一个节点，否则这条折线会被“削角”，绳长就短了一点点
+        int n1 = (int)roundf((float)(n - 1) * (l1 / total));
+        if (n1 < 1) n1 = 1;
+        if (n1 > n - 2) n1 = n - 2;
+
+        std::vector<Vector2> target(n);
+        for (int k = 0; k <= n1; k++)
+        {
+            float s = l1 * (float)k / (float)n1;
+            target[k] = VAdd(A, VMul(d1, s));
+        }
+        for (int k = n1; k < n; k++)
+        {
+            float s = l2 * (float)(k - n1) / (float)(n - 1 - n1);
+            target[k] = VAdd(P, VMul(d2, s));
+        }
+
+        // 绳子刚挂上钩码时不要“瞬移”到位：离精确形状还很远就先走一小步，
+        // 让绳子看起来是被钩码慢慢拽下去的；已经基本到位时再精确落位。
+        float maxD = 0.0f;
+        for (int k = 0; k < n; k++) maxD = fmaxf(maxD, VLen(VSub(target[k], r.pos[k])));
+        bool settled = (maxD < 0.02f);
+        // 移动速度封顶 3 m/s：离得再远也是一帧一帧被拽下去，不会瞬移
+        float fRate = settled ? 1.0f : fminf(0.10f, 3.0f * dt / fmaxf(maxD, 1.0e-6f));
+        for (int k = 0; k < n; k++)
+        {
+            Vector2 p = settled ? target[k] : VAdd(r.pos[k], VMul(VSub(target[k], r.pos[k]), fRate));
+            r.pos[k] = p;
+            r.prev[k] = p;
+        }
+
+        if (settled)
+        {
+            hook->pos = P;
+            hook->u = l1 / total;
+            hook->vu = 0.0f;
+        }
+        r.active = true;
+    }
+}
+
 void GameApp::UpdateMeterReadings()
 {
+    SolveRopeNetwork();
     for (auto& m : entities)
     {
         if (m.type != TYPE_FORCE_METER) continue;
-        float reading = 0.0f;
-        for (int ri = 0; ri < (int)ropes.size(); ri++)
+
+        // 测力计读数 = 绳作用在它上的合力大小（一根绳时就是该绳张力）
+        Vector2 sum = { 0.0f, 0.0f };
+        for (auto& r : ropes)
         {
-            Rope& r = ropes[ri];
+            int n = (int)r.pos.size();
+            if (n < 2) continue;
             for (int e = 0; e < 2; e++)
             {
-                if (r.ends[e].kind == ANCHOR_METER && r.ends[e].targetId == m.id)
-                    reading += ComputeRopeEndTension(ri, e);
+                if (r.ends[e].kind != ANCHOR_METER || r.ends[e].targetId != m.id) continue;
+                int in = (e == 0) ? 1 : n - 2;
+                Vector2 d = VSub(r.pos[in], m.pos);
+                float dl = VLen(d);
+                if (dl < 1e-6f) continue;
+                sum = VAdd(sum, VMul(d, r.solvedTension / dl));
             }
         }
-        m.meterReading = reading;
+        m.meterReading = VLen(sum);
     }
 }
 
@@ -467,10 +791,15 @@ void GameApp::StepRope(int ropeIdx, float dt)
     int n = (int)r.pos.size();
     if (n < 2 || r.segLen <= 0.0001f) return;
 
-    // 1) hooked ends follow their anchor (meter hook or another rope's end)
     for (int e = 0; e < 2; e++)
     {
-        if (r.ends[e].kind == ANCHOR_NONE) continue;
+        r.endLock[e] = fmaxf(0.0f, r.endLock[e] - dt);
+        r.knotWindow[e] = fmaxf(0.0f, r.knotWindow[e] - dt);
+    }
+
+    for (int e = 0; e < 2; e++)
+    {
+        if (r.ends[e].kind != ANCHOR_METER) continue;
         bool valid = false;
         Vector2 target = RopeAnchorPos(r.ends[e], &valid);
         if (!valid) { r.ends[e].kind = ANCHOR_NONE; r.ends[e].targetId = -1; continue; }
@@ -483,45 +812,58 @@ void GameApp::StepRope(int ropeIdx, float dt)
     r.active = attached;
 
     bool dragging = (ropeDragRopeIdx == ropeIdx && ropeDragNodeIdx >= 0 && ropeDragNodeIdx < n);
-    // Both ends free: the rope is "held" in the air so it can be positioned.
     if (!attached && !dragging) return;
 
     auto pinned = [&](int idx) -> bool {
         if (dragging && idx == ropeDragNodeIdx) return true;
-        if (idx == 0 && r.ends[0].kind != ANCHOR_NONE) return true;
-        if (idx == n - 1 && r.ends[1].kind != ANCHOR_NONE) return true;
+        // 挂在弹簧测力计上、或钩在别的绳子结点上的这一端，位置由外部（表 / 结点）决定，
+        // 不能自己漂移。以前只把测力计端钉住，结点端每帧被自己这根绳拽着跑，
+        // 打结的两根绳就会被互相拽长、结点也被撕开。
+        if (idx == 0 && (r.ends[0].kind == ANCHOR_METER || r.ends[0].kind == ANCHOR_ROPE)) return true;
+        if (idx == n - 1 && (r.ends[1].kind == ANCHOR_METER || r.ends[1].kind == ANCHOR_ROPE)) return true;
         return false;
         };
 
-    // 2) weight of the hooks hanging on this rope, split on the two nodes
-    std::vector<float> load(n, 0.0f);
+    // ------------------------------------------------------------------
+    // 理想轻绳的质量分布：绳子本身几乎无质量，钩码的质量集中在挂点节点上。
+    // 以前每个绳节点都被当成 0.25 kg，一根 3 m 的绳自重就有 7.5 kg，
+    // 于是绳既会被拉长，又会被自己压成一张大网 —— 这不是高中物理里的轻绳。
+    // ------------------------------------------------------------------
+    float ropeNodeMass = ROPE_TOTAL_MASS / (float)fmaxf(1.0f, (float)(n - 1));
+    std::vector<float> nodeMass(n, ropeNodeMass);
     for (auto& h : hookWeights)
     {
         if (h.ropeId != r.id) continue;
         int seg; float t;
         RopeParam(r, h.u, &seg, &t);
-        float w = h.mass * world.gravity;
-        load[seg] += (1.0f - t) * w;
-        load[seg + 1] += t * w;
+        if (seg < 0 || seg + 1 >= n) continue;
+        nodeMass[seg] += (1.0f - t) * h.mass;
+        nodeMass[seg + 1] += t * h.mass;
     }
 
-    float nodeMass = ROPE_TOTAL_MASS / (float)n;
-    if (nodeMass < 0.001f) nodeMass = 0.001f;
+    // 质量倒数：测力计端点被固定住（质量倒数 0），钩码所在节点很“重”，
+    // 解约束时几乎不动，轻的绳节点去适应它 —— 数值上极稳定，绳子不会被拉长。
+    std::vector<float> invMass(n, 0.0f);
+    for (int i = 0; i < n; i++)
+    {
+        if (pinned(i)) { invMass[i] = 0.0f; continue; }
+        invMass[i] = 1.0f / fmaxf(nodeMass[i], 1.0e-7f);
+    }
 
-    // 3) integrate (verlet)
+    // 位置预测：只受重力，没有任何摩擦力（理想轻绳）
     if (attached)
     {
         for (int i = 0; i < n; i++)
         {
-            if (pinned(i)) continue;
+            if (pinned(i)) { r.prev[i] = r.pos[i]; continue; }
             Vector2 p = r.pos[i];
-            Vector2 v = VMul(VSub(p, r.prev[i]), 0.99f);
+            Vector2 v = VMul(VSub(p, r.prev[i]), 0.98f);
             float vl = VLen(v);
             float vmax = ROPE_MAX_SPEED * dt;
             if (vl > vmax && vl > 1e-6f) v = VMul(v, vmax / vl);
-            float ay = -(world.gravity + load[i] / nodeMass);
-            r.pos[i] = Vector2{ p.x + v.x, p.y + v.y + ay * dt * dt };
+            v.y -= world.gravity * dt * dt;
             r.prev[i] = p;
+            r.pos[i] = VAdd(p, v);
         }
     }
     if (dragging)
@@ -530,23 +872,29 @@ void GameApp::StepRope(int ropeIdx, float dt)
         r.prev[ropeDragNodeIdx] = ropeDragWorld;
     }
 
-    // 4) solve length / ground / board / box constraints
+    if ((int)r.segLambda.size() != n - 1)  r.segLambda.assign(n - 1, 0.0f);
+    if ((int)r.segTension.size() != n - 1) r.segTension.assign(n - 1, 0.0f);
+    for (int s = 0; s + 1 < n; s++) r.segLambda[s] = 0.0f;
+
     float tanA = tanf(world.groundAngleDeg * DEG2RAD);
-    const int ITER = 14;
+    const int ITER = 24;
     for (int it = 0; it < ITER; it++)
     {
+        // ---- 绳长约束：刚性的位置投影（Δλ 不再累加，绳不可伸长） ----
         for (int i = 0; i + 1 < n; i++)
         {
-            float wa = pinned(i) ? 0.0f : 1.0f;
-            float wb = pinned(i + 1) ? 0.0f : 1.0f;
+            float wa = invMass[i];
+            float wb = invMass[i + 1];
             float ws = wa + wb;
             if (ws <= 0.0f) continue;
             Vector2 d = VSub(r.pos[i + 1], r.pos[i]);
             float len = VLen(d);
             if (len < 1e-6f) continue;
-            float diff = (len - r.segLen) / len;
-            if (wa > 0.0f) r.pos[i] = VAdd(r.pos[i], VMul(d, diff * wa / ws));
-            if (wb > 0.0f) r.pos[i + 1] = VSub(r.pos[i + 1], VMul(d, diff * wb / ws));
+            float C = len - r.segLen;
+            if (fabsf(C) < 1.0e-7f) continue;
+            Vector2 corr = VMul(d, C / (len * ws));
+            if (wa > 0.0f) r.pos[i] = VAdd(r.pos[i], VMul(corr, wa));
+            if (wb > 0.0f) r.pos[i + 1] = VSub(r.pos[i + 1], VMul(corr, wb));
         }
 
         for (int i = 0; i < n; i++)
@@ -554,7 +902,7 @@ void GameApp::StepRope(int ropeIdx, float dt)
             if (pinned(i)) continue;
 
             float gy = r.pos[i].x * tanA;
-            if (r.pos[i].y < gy + ROPE_NODE_RADIUS) r.pos[i].y = gy + ROPE_NODE_RADIUS;
+            if (r.pos[i].y < gy + ROPE_NODE_RADIUS) { r.pos[i].y = gy + ROPE_NODE_RADIUS; r.touching = true; }
 
             for (auto& b : entities)
             {
@@ -566,9 +914,6 @@ void GameApp::StepRope(int ropeIdx, float dt)
                     if (fabsf(loc.x) > hw + ROPE_NODE_RADIUS) continue;
                     if (fabsf(loc.y) > hh + ROPE_NODE_RADIUS) continue;
 
-                    // which face did the node come in through? use the position
-                    // from before this substep so the rope always ends up on the
-                    // side it approached from (no pass-through, no snapping back)
                     Vector2 prevLoc = BoardWorldToLocal(b, r.prev[i]);
                     bool prevOutsideY = (fabsf(prevLoc.y) > hh);
                     bool prevOutsideX = (fabsf(prevLoc.x) > hw);
@@ -601,13 +946,14 @@ void GameApp::StepRope(int ropeIdx, float dt)
                     float ca = cosf(a), sa = sinf(a);
                     Vector2 nw = Vector2{ nl.x * ca - nl.y * sa, nl.x * sa + nl.y * ca };
                     r.pos[i] = VAdd(r.pos[i], VMul(nw, depth));
+                    r.touching = true;
                 }
                 else if (b.type == TYPE_BOX || b.type == TYPE_TABLE)
                 {
                     Vector2 c = b.pos;
                     float hw = b.width * 0.5f;
                     float hh;
-                    if (b.type == TYPE_TABLE) {   // only the table top is solid
+                    if (b.type == TYPE_TABLE) {
                         hh = 0.1f;
                         c.y = b.pos.y + b.height * 0.5f - hh;
                     }
@@ -635,22 +981,47 @@ void GameApp::StepRope(int ropeIdx, float dt)
                         else if (m == top) r.pos[i].y = c.y + hh + ROPE_NODE_RADIUS;
                         else r.pos[i].y = c.y - hh - ROPE_NODE_RADIUS;
                     }
+                    r.touching = true;
                 }
             }
         }
     }
 
-    // 5) a free end hooks onto a nearby force meter or another rope's end
-    //    (never onto a board any more)
+    // ---- 兜底：任何一段都不允许超过原长（拖动等极端情况也拉不长绳） ----
+    for (int pass = 0; pass < 3; pass++)
+    {
+        float maxSeg = r.segLen * 1.0005f;
+        for (int i = 0; i + 1 < n; i++)
+        {
+            if (invMass[i + 1] <= 0.0f) continue;
+            Vector2 d = VSub(r.pos[i + 1], r.pos[i]);
+            float len = VLen(d);
+            if (len > maxSeg && len > 1e-6f)
+                r.pos[i + 1] = VAdd(r.pos[i], VMul(d, maxSeg / len));
+        }
+        for (int i = n - 2; i >= 0; i--)
+        {
+            if (invMass[i] <= 0.0f) continue;
+            Vector2 d = VSub(r.pos[i + 1], r.pos[i]);
+            float len = VLen(d);
+            if (len > maxSeg && len > 1e-6f)
+                r.pos[i] = VSub(r.pos[i + 1], VMul(d, maxSeg / len));
+        }
+    }
+
+    // 张力（示数）不从这里取：刚性约束收敛后 λ→0，读数由静力平衡单独求解
+    for (int i = 0; i + 1 < n; i++) r.segTension[i] = 0.0f;
+
     for (int e = 0; e < 2; e++)
     {
         if (r.ends[e].kind != ANCHOR_NONE) continue;
+        if (r.endLock[e] > 0.0f) continue;   // 刚被拉开：给一点时间让它真的分开，别一松手又粘回去
         int idx = (e == 0) ? 0 : n - 1;
-        if (dragging && idx == ropeDragNodeIdx) continue;
-        TryHookRopeEnd(ropeIdx, e);
+        if (dragging && ropeDragRopeIdx == ropeIdx && idx == ropeDragNodeIdx) continue;
+        // 只有“刚松手”的那一小段时间才允许和别的绳头打死结：拉住这头往外拽，松手后就真的分开了。
+        TryHookRopeEnd(ropeIdx, e, r.knotWindow[e] > 0.0f);
     }
 
-    // 6) hooks ride on the rope and slide along it
     for (auto& h : hookWeights)
     {
         if (h.ropeId != r.id) continue;
@@ -660,14 +1031,13 @@ void GameApp::StepRope(int ropeIdx, float dt)
         Vector2 b = r.pos[seg + 1];
         h.pos = VAdd(a, VMul(VSub(b, a), t));
 
-        if (!attached) continue;   // rope held in the air: the hook cannot slide
+        if (!attached) continue;
 
         Vector2 d = VSub(b, a);
         float dl = VLen(d);
         if (dl < 1e-5f) continue;
         Vector2 T = VMul(d, 1.0f / dl);
 
-        // gravity component along the rope drives the hook down the curve
         float aT = -world.gravity * T.y;
         float totalLen = r.segLen * (float)(n - 1);
         if (totalLen < 0.1f) totalLen = 0.1f;
@@ -683,9 +1053,6 @@ void GameApp::StepRope(int ropeIdx, float dt)
     }
 }
 
-// Re-sample the rope to a different node count, keeping the current shape.
-// Node spacing has to stay well below the thinnest obstacle (boards are 0.15 m)
-// or segments can straddle a board and the collision is never detected.
 void GameApp::ResampleRope(Rope& r, int segs)
 {
     if (segs < 2) segs = 2;
@@ -712,11 +1079,9 @@ void GameApp::ResampleRope(Rope& r, int segs)
         out.push_back(VAdd(pts[seg - 1], VMul(VSub(pts[seg], pts[seg - 1]), f)));
     }
     r.pos = out;
-    r.prev = out;   // keeps the rope from getting a velocity kick
+    r.prev = out;
 }
 
-// Closest point on any rope to p (within maxDist). Used both to snap a hook
-// and to preview where it would be clamped.
 bool GameApp::FindRopePoint(Vector2 p, float maxDist, int* ropeId, int* seg, float* t, Vector2* closest)
 {
     int bestRope = -1, bestSeg = -1;
@@ -772,7 +1137,6 @@ void GameApp::UpdateHooks(float dt)
             if (h.vel.y < 0.0f) h.vel.y = 0.0f;
         }
 
-        // board collision (treat the weight body as a small circle)
         Vector2 bc = Vector2{ h.pos.x, h.pos.y - bottom * 0.5f };
         for (auto& b : entities)
         {
@@ -801,7 +1165,6 @@ void GameApp::UpdateHooks(float dt)
             if (h.vel.y < 0.0f && nw.y > 0.3f) h.vel.y = 0.0f;
         }
 
-        // clamp onto the nearest rope point
         int bestRopeId = -1;
         int bestSeg = -1;
         float bestT = 0.0f;
@@ -822,10 +1185,208 @@ void GameApp::UpdateHooks(float dt)
     }
 }
 
+void GameApp::SolveKnots(int passes)
+{
+    int total = (int)ropes.size() * 2;
+    if (total == 0) return;
+
+    std::vector<int> parent(total);
+    for (int i = 0; i < total; i++) parent[i] = i;
+    std::function<int(int)> find = [&](int x) {
+        while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+        return x;
+        };
+    auto unite = [&](int a, int b) { int ra = find(a), rb = find(b); if (ra != rb) parent[ra] = rb; };
+
+    std::vector<int> slotOfId;
+    int maxId = -1;
+    for (auto& r : ropes) maxId = (maxId < r.id) ? r.id : maxId;
+    slotOfId.assign(maxId + 1, -1);
+    for (int i = 0; i < (int)ropes.size(); i++) slotOfId[ropes[i].id] = i;
+
+    for (int ri = 0; ri < (int)ropes.size(); ri++)
+    {
+        Rope& r = ropes[ri];
+        for (int e = 0; e < 2; e++)
+        {
+            if (r.ends[e].kind != ANCHOR_ROPE) continue;
+            if (r.ends[e].targetId < 0 || r.ends[e].targetId > maxId) continue;
+            int ti = slotOfId[r.ends[e].targetId];
+            if (ti < 0 || ti == ri) continue;
+            if (ropes[ti].pos.size() < 2) continue;
+            int a = ri * 2 + e;
+            int b = ti * 2 + (r.ends[e].targetEnd == 0 ? 0 : 1);
+            unite(a, b);
+        }
+    }
+
+    std::vector<std::vector<int>> groups(total);
+    for (int ri = 0; ri < (int)ropes.size(); ri++)
+    {
+        Rope& r = ropes[ri];
+        for (int e = 0; e < 2; e++)
+            if (r.ends[e].kind == ANCHOR_ROPE) groups[find(ri * 2 + e)].push_back(ri * 2 + e);
+    }
+
+    for (auto& g : groups)
+    {
+        if (g.size() < 2) continue;
+
+        int cnt = 0;
+        Vector2 K = { 0.0f, 0.0f };
+        for (auto& node : g)
+        {
+            int ri = node / 2, e = node % 2;
+            Rope& r = ropes[ri];
+            int n = (int)r.pos.size();
+            if (n < 2) continue;
+            K = VAdd(K, r.pos[e == 0 ? 0 : n - 1]);
+            cnt++;
+        }
+        if (cnt < 2) continue;
+        K = VMul(K, 1.0f / (float)cnt);
+
+        // 结点是无质量的点：它会被重物一直往下拽，直到被“绳不可伸长”卡住，
+        // 所以平衡位置就是“所有绳长都容得下的最低点”。这里用“往下走一步 + 投影回
+        // 各绳的圆盘内”反复做，得到的就是那个最低点（两根绳时正是两圆的交点）。
+        // 另一头只是自由悬着的绳不参与约束：它的末端本来就跟着结点跑。
+        int iters = (passes >= 4) ? 60 : 40;
+        int constrained = 0;
+        for (auto& node : g)
+        {
+            int ri = node / 2, e = node % 2;
+            Rope& r = ropes[ri];
+            if (r.ends[e == 0 ? 1 : 0].kind != ANCHOR_NONE) constrained++;
+        }
+        if (constrained == 0) iters = 0;   // 这几根绳全都没挂住东西：结点没有约束，别往下掉
+        for (int it = 0; it < iters; it++)
+        {
+            K.y -= 0.02f;
+            for (int pp = 0; pp < 4; pp++)
+            {
+                for (auto& node : g)
+                {
+                    int ri = node / 2, e = node % 2;
+                    Rope& r = ropes[ri];
+                    int n = (int)r.pos.size();
+                    if (n < 2) continue;
+                    int otherEnd = (e == 0) ? 1 : 0;
+                    if (r.ends[otherEnd].kind == ANCHOR_NONE) continue;   // 自由端不约束结点
+                    Vector2 Q = r.pos[e == 0 ? n - 1 : 0];
+                    Vector2 d = VSub(K, Q);
+                    float dl = VLen(d);
+                    float lim = r.length * 1.0005f;
+                    if (dl <= lim || dl < 1e-6f) continue;
+                    K = VAdd(Q, VMul(d, lim / dl));
+                }
+            }
+        }
+
+        for (auto& node : g)
+        {
+            int ri = node / 2, e = node % 2;
+            Rope& r = ropes[ri];
+            int n = (int)r.pos.size();
+            if (n < 2) continue;
+            int idx = (e == 0) ? 0 : n - 1;
+            Vector2 delta = VSub(K, r.pos[idx]);
+            r.pos[idx] = K;
+            r.prev[idx] = VAdd(r.prev[idx], delta);
+        }
+    }
+}
+
 void GameApp::UpdateRopes(float dt)
 {
+    for (auto& r : ropes) { r.touching = false; r.lastFrame = r.pos; }
     for (int ri = 0; ri < (int)ropes.size(); ri++) StepRope(ri, dt);
+
+    // 绳结是质量为 0 的一个点：要让它去适应绳长，而不是让绳去适应结点。
+    // 只做一次“结点取平均”会把绳末端从邻近节点上硬拽出去，绳就被人为拉长，
+    // 于是结节处的折角变平、解出来的张力离谱（截图里 168 N / 62.7 N 就是这么来的）。
+    // 这里反复“结点归位 + 绳长夹回”，直到两者同时成立。
+    for (int it = 0; it < 3; it++)
+    {
+        SolveKnots(1);
+        ClampAllRopes();
+    }
+
+    ApplyIdealHanging(dt);
     UpdateHooks(dt);
+
+    // 收尾：无论上面哪一步算了什么，绳节点的移动速度封顶 3 m/s（一帧约 5 cm）。
+    // 挂上钩码时绳子是被“拽”下去的，一帧一帧地下去，不会瞬移。
+    const float MAX_STEP = 3.0f * dt;
+    for (int ri = 0; ri < (int)ropes.size(); ri++)
+    {
+        Rope& r = ropes[ri];
+        int n = (int)r.pos.size();
+        if ((int)r.lastFrame.size() != n) continue;
+        for (int i = 0; i < n; i++)
+        {
+            if (ropeDragRopeIdx == ri && i == ropeDragNodeIdx) continue;   // 鼠标拖着的那一节点不受限
+            Vector2 d = VSub(r.pos[i], r.lastFrame[i]);
+            float dl = VLen(d);
+            if (dl <= MAX_STEP || dl < 1e-6f) continue;
+            r.pos[i] = VAdd(r.lastFrame[i], VMul(d, MAX_STEP / dl));
+            r.prev[i] = r.pos[i];
+        }
+    }
+}
+
+// 把每一段夹回原长；锚在测力计/绳结上的端点不动（它们的位置由别人决定），
+// 让相邻的自由节点去吸收这一小段误差，绳长因此永远守恒。
+void GameApp::ClampRopeLengths(Rope& r)
+{
+    int n = (int)r.pos.size();
+    if (n < 2) return;
+    float maxSeg = r.segLen * 1.0005f;
+
+    auto movable = [&](int idx) -> bool {
+        if (idx == 0 && r.ends[0].kind != ANCHOR_NONE) return false;
+        if (idx == n - 1 && r.ends[1].kind != ANCHOR_NONE) return false;
+        return true;
+        };
+
+    auto moveTo = [&](int idx, Vector2 target) {
+        Vector2 delta = VSub(target, r.pos[idx]);
+        r.pos[idx] = target;
+        r.prev[idx] = VAdd(r.prev[idx], delta);
+        };
+
+    for (int pass = 0; pass < 2; pass++)
+    {
+        for (int i = 0; i + 1 < n; i++)
+        {
+            Vector2 d = VSub(r.pos[i + 1], r.pos[i]);
+            float len = VLen(d);
+            if (len <= maxSeg || len < 1e-6f) continue;
+            if (movable(i + 1)) moveTo(i + 1, VAdd(r.pos[i], VMul(d, maxSeg / len)));
+            else if (movable(i)) moveTo(i, VSub(r.pos[i + 1], VMul(d, maxSeg / len)));
+        }
+        for (int i = n - 2; i >= 0; i--)
+        {
+            Vector2 d = VSub(r.pos[i + 1], r.pos[i]);
+            float len = VLen(d);
+            if (len <= maxSeg || len < 1e-6f) continue;
+            if (movable(i)) moveTo(i, VSub(r.pos[i + 1], VMul(d, maxSeg / len)));
+            else if (movable(i + 1)) moveTo(i + 1, VAdd(r.pos[i], VMul(d, maxSeg / len)));
+        }
+    }
+}
+
+void GameApp::ClampAllRopes()
+{
+    for (auto& r : ropes) ClampRopeLengths(r);
+}
+
+bool GameApp::RopeIsSlack(const Rope& r)
+{
+    int n = (int)r.pos.size();
+    if (n < 2) return true;
+    for (auto& h : hookWeights) if (h.ropeId == r.id) return false;
+    float chord = VLen(VSub(r.pos[n - 1], r.pos[0]));
+    return chord < r.length * 0.98f;
 }
 
 void GameApp::Update(float dt, float playAreaRight)
@@ -1040,8 +1601,6 @@ void GameApp::Update(float dt, float playAreaRight)
             else if (type == ITEM_METER) {
                 Vector2 spawn = mouseWorld;
                 if (spawn.y < 1.4f) spawn.y = 1.4f;
-                // Massless and static: it floats in place and only moves when
-                // dragged. pos is the top hook where ropes attach.
                 Entity e = { nextId++, TYPE_FORCE_METER, spawn, Vector2{ 0,0 }, 0.0f,
                              0.34f, 0.9f, 0, 0, true, Color{ 90, 200, 250, 255 }, false };
                 for (int i = 0; i < 3; i++) { e.pushForce[i] = 0.0f; e.pushAngleDeg[i] = 0.0f; }
@@ -1058,7 +1617,6 @@ void GameApp::Update(float dt, float playAreaRight)
     {
         bool hit = false;
 
-        // hook weights first (they are small and sit on top of other things)
         for (int i = (int)hookWeights.size() - 1; i >= 0 && !hit; i--)
         {
             HookWeight& h = hookWeights[i];
@@ -1076,7 +1634,6 @@ void GameApp::Update(float dt, float playAreaRight)
             }
         }
 
-        // rope nodes (grab an end and drag it onto a board)
         for (int ri = 0; ri < (int)ropes.size() && !hit; ri++)
         {
             Rope& r = ropes[ri];
@@ -1092,14 +1649,13 @@ void GameApp::Update(float dt, float playAreaRight)
                     ropeDragRopeIdx = ri;
                     ropeDragNodeIdx = i;
                     ropeDragWorld = r.pos[i];
-                    if (i == 0) { r.ends[0].kind = ANCHOR_NONE; r.ends[0].targetId = -1; }
-                    if (i == n - 1) { r.ends[1].kind = ANCHOR_NONE; r.ends[1].targetId = -1; }
+                    if (i == 0) { BreakKnotEnd(ri, 0); }
+                    if (i == n - 1) { BreakKnotEnd(ri, 1); }
                     hit = true;
                 }
             }
         }
 
-        // rope body
         for (int ri = (int)ropes.size() - 1; ri >= 0 && !hit; ri--)
         {
             Rope& r = ropes[ri];
@@ -1132,14 +1688,19 @@ void GameApp::Update(float dt, float playAreaRight)
                 isHit = (fabsf(l.x) < e.width / 2 + 0.1f && fabsf(l.y) < 0.25f);
             }
             else if (e.type == TYPE_FORCE_METER) {
-                // pos is the top hook; body hangs below it
-                isHit = CheckCollisionPointRec(mouse, Rectangle{ eScreen.x - e.width * PPM / 2 - 6.0f,
-                    eScreen.y - 14.0f, e.width * PPM + 12.0f, e.height * PPM + 22.0f });
+                float mw = fmaxf(e.width * PPM, 74.0f);
+                isHit = CheckCollisionPointRec(mouse, Rectangle{ eScreen.x - mw / 2 - 6.0f,
+                    eScreen.y - e.height * PPM - 22.0f, mw + 12.0f, e.height * PPM + 34.0f });
             }
             else {
                 isHit = CheckCollisionPointCircle(mouse, eScreen, e.radius * PPM + 15);
             }
-            if (isHit) { ClearSelection(); selectedEntityId = e.id; e.isDragging = true; hit = true; break; }
+            if (isHit) {
+                ClearSelection(); selectedEntityId = e.id;
+                if (e.type == TYPE_FORCE_METER)
+                    meterGrabOffset = VSub(e.pos, mouseWorld);
+                e.isDragging = true; hit = true; break;
+            }
         }
         if (!hit) {
             for (int i = 0; i < springs.size(); i++) {
@@ -1173,7 +1734,27 @@ void GameApp::Update(float dt, float playAreaRight)
     if (IsMouseButtonDown(MOUSE_LEFT_BUTTON)) {
         for (auto& e : entities) {
             if (e.isDragging) {
-                e.pos = mouseWorld;
+                if (e.type == TYPE_FORCE_METER)
+                {
+                    Vector2 newPos = VAdd(mouseWorld, meterGrabOffset);
+
+                    bool blocked = false;
+                    for (auto& b : entities) {
+                        if (b.type == TYPE_BOARD) {
+                            Vector2 loc = BoardWorldToLocal(b, newPos);
+                            if (fabsf(loc.x) < b.width / 2 + 0.1f && fabsf(loc.y) < b.height / 2 + 0.1f) {
+                                blocked = true; break;
+                            }
+                        }
+                    }
+
+                    if (!blocked) {
+                        e.pos = newPos;
+                        ClampMeterToRopes(e.id);
+                    }
+                }
+                else
+                    e.pos = mouseWorld;
                 if (e.type == TYPE_TABLE) e.pos.y = e.height / 2.0f;
                 e.vel = Vector2{ 0,0 };
             }
@@ -1186,7 +1767,6 @@ void GameApp::Update(float dt, float playAreaRight)
             Vector2 from = r.pos[ropeDragNodeIdx];
             Vector2 target = mouseWorld;
 
-            // do not let the grabbed node jump across a board in one frame
             for (auto& b : entities) {
                 if (b.type != TYPE_BOARD) continue;
                 Vector2 hit;
@@ -1198,16 +1778,42 @@ void GameApp::Update(float dt, float playAreaRight)
                 break;
             }
 
+            // 拖动任意一个绳节点时，都不能把它拉到超出绳长能到达的位置：
+            // 该点离两端固定点的距离，分别不能超过它所分到的那一段绳长。
+            int nn = (int)r.pos.size();
+            if (nn >= 2)
+            {
+                float frac = (float)ropeDragNodeIdx / (float)(nn - 1);
+                bool v0 = false, v1 = false;
+                Vector2 a0 = RopeAnchorPos(r.ends[0], &v0);
+                Vector2 a1 = RopeAnchorPos(r.ends[1], &v1);
+                if (v0)
+                {
+                    Vector2 d = VSub(target, a0);
+                    float dist = VLen(d);
+                    float maxLen = r.length * frac * 1.002f;
+                    if (dist > maxLen && dist > 1e-6f)
+                        target = VAdd(a0, VMul(d, maxLen / dist));
+                }
+                if (v1)
+                {
+                    Vector2 d = VSub(target, a1);
+                    float dist = VLen(d);
+                    float maxLen = r.length * (1.0f - frac) * 1.002f;
+                    if (dist > maxLen && dist > 1e-6f)
+                        target = VAdd(a1, VMul(d, maxLen / dist));
+                }
+            }
+
             ropeDragWorld = target;
             r.pos[ropeDragNodeIdx] = target;
             r.prev[ropeDragNodeIdx] = target;
 
-            // a dragged end hooks the moment it touches a meter or another rope end
             if (ropeDragNodeIdx == 0 && r.ends[0].kind == ANCHOR_NONE) {
-                if (TryHookRopeEnd(ropeDragRopeIdx, 0)) { ropeDragRopeIdx = -1; ropeDragNodeIdx = -1; }
+                if (TryHookRopeEnd(ropeDragRopeIdx, 0, false)) { ropeDragRopeIdx = -1; ropeDragNodeIdx = -1; }
             }
             else if (ropeDragNodeIdx == (int)r.pos.size() - 1 && r.ends[1].kind == ANCHOR_NONE) {
-                if (TryHookRopeEnd(ropeDragRopeIdx, 1)) { ropeDragRopeIdx = -1; ropeDragNodeIdx = -1; }
+                if (TryHookRopeEnd(ropeDragRopeIdx, 1, false)) { ropeDragRopeIdx = -1; ropeDragNodeIdx = -1; }
             }
         }
 
@@ -1224,8 +1830,9 @@ void GameApp::Update(float dt, float playAreaRight)
         {
             Rope& r = ropes[ropeDragRopeIdx];
             int n = (int)r.pos.size();
-            if (ropeDragNodeIdx == 0) TryHookRopeEnd(ropeDragRopeIdx, 0);
-            else if (ropeDragNodeIdx == n - 1) TryHookRopeEnd(ropeDragRopeIdx, 1);
+            // 松手这一刻才允许打死结：把绳头拖到另一根绳的头上、松手，就算系上了
+            if (ropeDragNodeIdx == 0) { r.knotWindow[0] = 0.30f; TryHookRopeEnd(ropeDragRopeIdx, 0); }
+            else if (ropeDragNodeIdx == n - 1) { r.knotWindow[1] = 0.30f; TryHookRopeEnd(ropeDragRopeIdx, 1); }
         }
         ropeDragRopeIdx = -1;
         ropeDragNodeIdx = -1;
@@ -1402,7 +2009,6 @@ void GameApp::Update(float dt, float playAreaRight)
                 for (auto& h : hookWeights) {
                     if (h.ropeId == goneId) { h.ropeId = -1; h.vu = 0.0f; h.vel = Vector2{ 0, 0 }; }
                 }
-                // release any other rope end that was hooked to this rope
                 for (auto& other : ropes) {
                     for (int e = 0; e < 2; e++) {
                         if (other.ends[e].kind == ANCHOR_ROPE && other.ends[e].targetId == goneId) {
@@ -1430,7 +2036,6 @@ void GameApp::Update(float dt, float playAreaRight)
                 if (springs[i].idA == goneId || springs[i].idB == goneId)
                     springs.erase(springs.begin() + i);
             }
-            // release any rope end hooked to the deleted force meter
             for (auto& r : ropes) {
                 for (int e = 0; e < 2; e++) {
                     if (r.ends[e].kind == ANCHOR_METER && r.ends[e].targetId == goneId) {
@@ -1462,7 +2067,9 @@ void GameApp::UpdatePhysics(float dt, float playAreaRight)
     Vector2 n = Vector2{ -sinf(rad), cosf(rad) };
     Vector2 t = Vector2{ cosf(rad), sinf(rad) };
 
-    std::function<bool(Entity&)> isSupportedRec = [&](Entity& b) -> bool {
+    std::function<bool(Entity&, int)> isSupportedRec = [&](Entity& b, int depth) -> bool {
+        if (depth > 50) return false;
+
         float nd = b.pos.x * n.x + b.pos.y * n.y - b.height / 2;
         if (nd <= 0.03f) return true;
         for (auto& tb : entities) {
@@ -1477,13 +2084,15 @@ void GameApp::UpdatePhysics(float dt, float playAreaRight)
             float pbTop = pb.pos.y + pb.height / 2;
             if (fabsf(pbTop - (b.pos.y - b.height / 2)) < 0.03f) {
                 float ov = fminf(b.pos.x + b.width / 2, pb.pos.x + pb.width / 2) - fmaxf(b.pos.x - b.width / 2, pb.pos.x - pb.width / 2);
-                if (ov > 0.02f && isSupportedRec(pb)) return true;
+                if (ov > 0.02f && isSupportedRec(pb, depth + 1)) return true;
             }
         }
         return false;
         };
 
-    std::function<float(Entity&)> loadAbove = [&](Entity& base) -> float {
+    std::function<float(Entity&, int)> loadAbove = [&](Entity& base, int depth) -> float {
+        if (depth > 50) return 0.0f;
+
         float total = 0.0f;
         float baseTop = base.pos.y + ((base.type == TYPE_BOX) ? base.height / 2 : base.radius);
         for (auto& ob : entities) {
@@ -1494,7 +2103,7 @@ void GameApp::UpdatePhysics(float dt, float playAreaRight)
                 float halfA = (base.type == TYPE_BOX) ? base.width / 2 : base.radius;
                 float halfB = (ob.type == TYPE_BOX) ? ob.width / 2 : ob.radius;
                 float ov = fminf(base.pos.x + halfA, ob.pos.x + halfB) - fmaxf(base.pos.x - halfA, ob.pos.x - halfB);
-                if (ov > 0.02f) total += ob.mass * world.gravity + loadAbove(ob);
+                if (ov > 0.02f) total += ob.mass * world.gravity + loadAbove(ob, depth + 1);
             }
         }
         return total;
@@ -1505,8 +2114,6 @@ void GameApp::UpdatePhysics(float dt, float playAreaRight)
 
     for (int step = 0; step < SUB_STEPS; step++)
     {
-        // contact friction accumulates during a substep; clear it here so it is
-        // applied once per substep instead of 1x,2x,3x,4x per frame
         for (auto& e : entities) e.extFx = 0.0f;
 
         for (size_t i = 0; i < entities.size(); i++)
@@ -1583,7 +2190,7 @@ void GameApp::UpdatePhysics(float dt, float playAreaRight)
                             bool eOnTop = (e.pos.y >= other.pos.y);
                             Entity& upper = eOnTop ? e : other;
                             Entity& lower = eOnTop ? other : e;
-                            if (isSupportedRec(lower)) {
+                            if (isSupportedRec(lower, 0)) {
                                 upper.pos.y = lower.pos.y + (lower.height + upper.height) / 2.0f;
                                 float vRel = upper.vel.y - lower.vel.y;
                                 if (vRel < 0) {
@@ -1608,7 +2215,7 @@ void GameApp::UpdatePhysics(float dt, float playAreaRight)
                                 if (fabsf(other.vel.y) < 0.25f) other.vel.y = 0;
                             }
                             float mu = world.muBoxBox;
-                            float Nc = upper.mass * world.gravity + loadAbove(upper);
+                            float Nc = upper.mass * world.gravity + loadAbove(upper, 0);
                             float maxF = mu * Nc;
                             float drive = 0;
                             for (int k = 0; k < 3; k++) drive += upper.pushForce[k] * cosf(upper.pushAngleDeg[k] * DEG2RAD);
@@ -1664,7 +2271,7 @@ void GameApp::UpdatePhysics(float dt, float playAreaRight)
 
             totalActiveForce.x += e.extFx;
 
-            float stackLoad = (e.type == TYPE_BOX || e.type == TYPE_BALL) ? loadAbove(e) : 0.0f;
+            float stackLoad = (e.type == TYPE_BOX || e.type == TYPE_BALL) ? loadAbove(e, 0) : 0.0f;
             bool onTable = false;
             bool onBoard = false;
             Vector2 boardN = Vector2{ 0, 1 };
@@ -2011,7 +2618,7 @@ void GameApp::UpdatePhysics(float dt, float playAreaRight)
                     bool aOnTop = (A.pos.y >= B.pos.y);
                     Entity& upper = aOnTop ? A : B;
                     Entity& lower = aOnTop ? B : A;
-                    float Nc = upper.mass * world.gravity + loadAbove(upper);
+                    float Nc = upper.mass * world.gravity + loadAbove(upper, 0);
                     if (step == 0) upper.forces.push_back({ Nc, Vector2{ 0, -1 }, GREEN });
                     if (step == 0) lower.forces.push_back({ Nc, Vector2{ 0, 1 }, GREEN });
                     float mu = world.muBoxBox;
@@ -2038,7 +2645,7 @@ void GameApp::UpdatePhysics(float dt, float playAreaRight)
                         Vector2 normal = Vector2{ diff.x / d, diff.y / d };
                         bool aAbove = (A.pos.y >= B.pos.y);
                         Entity& upperD = aAbove ? A : B;
-                        float Nc = upperD.mass * world.gravity + loadAbove(upperD);
+                        float Nc = upperD.mass * world.gravity + loadAbove(upperD, 0);
                         if (step == 0) A.forces.push_back({ Nc, Vector2{ -normal.x, normal.y }, GREEN });
                         if (step == 0) B.forces.push_back({ Nc, Vector2{ normal.x, -normal.y }, GREEN });
                     }
@@ -2163,27 +2770,33 @@ void GameApp::DrawScene(float playAreaRight, float scrH, Vector2 mouse)
             DrawCircleV(screenPos, e.radius * PPM, Fade(GREEN, 0.3f));
         }
         else if (e.type == TYPE_FORCE_METER) {
-            // Top hook ring sits at screenPos; the body hangs below it.
-            DrawRingLines(screenPos, 5.0f, 8.0f, 0.0f, 360.0f, 20, isSelected ? WHITE : LIGHTGRAY);
-            float bodyW = e.width * PPM;
+            float bodyW = fmaxf(e.width * PPM, 74.0f);
             float bodyH = e.height * PPM;
-            Rectangle body = Rectangle{ screenPos.x - bodyW / 2.0f, screenPos.y + 10.0f, bodyW, bodyH - 14.0f };
-            DrawRectangleRounded(body, 0.18f, 6, Color{ 235, 240, 246, 255 });
-            DrawRectangleRoundedLinesEx(body, 0.18f, 6, 2.0f, isSelected ? WHITE : Color{ 70, 110, 140, 255 });
-            // scale ticks on the right edge
+            Rectangle body = Rectangle{ screenPos.x - bodyW / 2.0f, screenPos.y - bodyH - 10.0f, bodyW, bodyH };
+            DrawRingLines(Vector2{ screenPos.x, body.y - 8.0f }, 5.0f, 8.0f, 0.0f, 360.0f, 20,
+                isSelected ? WHITE : LIGHTGRAY);
+            DrawRectangleRounded(body, 0.14f, 6, Color{ 235, 240, 246, 255 });
+            DrawRectangleRoundedLinesEx(body, 0.14f, 6, 2.0f, isSelected ? WHITE : Color{ 70, 110, 140, 255 });
             for (int k = 0; k <= 10; k++) {
-                float ty = body.y + 12.0f + (body.height - 26.0f) * (float)k / 10.0f;
+                float ty = body.y + 44.0f + (body.height - 54.0f) * (float)k / 10.0f;
                 float tw = (k % 5 == 0) ? 12.0f : 6.0f;
                 DrawLineEx(Vector2{ body.x + body.width - 4.0f, ty }, Vector2{ body.x + body.width - 4.0f - tw, ty }, 1.5f, Color{ 90, 100, 115, 255 });
             }
-            // reading window
-            DrawRectangleRec(Rectangle{ body.x + 6.0f, body.y + 10.0f, body.width - 26.0f, 30.0f }, Color{ 30, 45, 60, 255 });
-            DrawRectangleLinesEx(Rectangle{ body.x + 6.0f, body.y + 10.0f, body.width - 26.0f, 30.0f }, 1.5f, SKYBLUE);
+            Rectangle win = Rectangle{ body.x + 5.0f, body.y + 6.0f, body.width - 10.0f, 32.0f };
+            DrawRectangleRounded(win, 0.12f, 5, Color{ 14, 26, 38, 255 });
+            DrawRectangleRoundedLinesEx(win, 0.12f, 5, 2.0f, Color{ 90, 210, 255, 255 });
             char reading[32];
-            snprintf(reading, sizeof(reading), "%.1f N", e.meterReading);
-            Vector2 rs = MeasureTextEx(font, reading, 18, 1);
-            DrawTextEx(font, reading, Vector2{ body.x + 6.0f + (body.width - 26.0f - rs.x) / 2.0f, body.y + 15.0f }, 18, 1, YELLOW);
-            DrawTextEx(font, "N", Vector2{ body.x + body.width - 20.0f, body.y + 48.0f }, 14, 1, DARKGRAY);
+            snprintf(reading, sizeof(reading), "%.1f", e.meterReading);
+            int rfs = 19;
+            Vector2 rs = MeasureTextEx(font, reading, rfs, 1);
+            Vector2 un = MeasureTextEx(font, "N", 14, 1);
+            float totalW = rs.x + 4.0f + un.x;
+            float sx = win.x + (win.width - totalW) / 2.0f;
+            DrawTextEx(font, reading, Vector2{ sx, win.y + 5.0f }, rfs, 1, Color{ 130, 240, 255, 255 });
+            DrawTextEx(font, "N", Vector2{ sx + rs.x + 4.0f, win.y + 10.0f }, 14, 1, Color{ 130, 240, 255, 255 });
+            DrawTextEx(font, "newton", Vector2{ body.x + 8.0f, body.y + 41.0f }, 11, 1, Color{ 110, 125, 140, 255 });
+            DrawRingLines(screenPos, 5.0f, 8.0f, 0.0f, 360.0f, 20, isSelected ? WHITE : Color{ 205, 225, 245, 255 });
+            DrawCircleV(screenPos, 2.0f, Color{ 205, 225, 245, 255 });
         }
     }
 
@@ -2219,7 +2832,6 @@ void GameApp::DrawScene(float playAreaRight, float scrH, Vector2 mouse)
         }
     }
 
-    // ---------------- ropes ----------------
     for (auto& r : ropes)
     {
         int n = (int)r.pos.size();
@@ -2237,7 +2849,6 @@ void GameApp::DrawScene(float playAreaRight, float scrH, Vector2 mouse)
             int idx = (e == 0) ? 0 : n - 1;
             Vector2 sp = scr[idx];
             if (r.ends[e].kind != ANCHOR_NONE) {
-                // hooked: cyan for a meter, yellow for a rope-to-rope link
                 Color hc = (r.ends[e].kind == ANCHOR_METER) ? Color{ 120, 205, 255, 255 } : Color{ 255, 200, 90, 255 };
                 DrawCircleV(sp, 5.0f, RAYWHITE);
                 DrawCircleLines((int)sp.x, (int)sp.y, 10.0f, hc);
@@ -2254,7 +2865,6 @@ void GameApp::DrawScene(float playAreaRight, float scrH, Vector2 mouse)
         }
     }
 
-    // ---------------- hook weights ----------------
     for (auto& h : hookWeights)
     {
         Vector2 top = Vector2{ origin.x + h.pos.x * PPM, origin.y - h.pos.y * PPM };
@@ -2265,7 +2875,6 @@ void GameApp::DrawScene(float playAreaRight, float scrH, Vector2 mouse)
         Color metal = Color{ 200, 210, 225, 255 };
         Color metalDark = Color{ 92, 102, 118, 255 };
 
-        // preview: where a free hook would be clamped
         if (h.ropeId == -1)
         {
             int pr = -1, ps = -1;
@@ -2281,7 +2890,6 @@ void GameApp::DrawScene(float playAreaRight, float scrH, Vector2 mouse)
 
         if (h.ropeId != -1)
         {
-            // collar: the hook can slide along the rope, it is not pinned
             Vector2 tang = Vector2{ 1.0f, 0.0f };
             Rope* rr = FindRopeById(h.ropeId);
             if (rr && rr->pos.size() >= 2) {
@@ -2352,9 +2960,10 @@ void GameApp::DrawScene(float playAreaRight, float scrH, Vector2 mouse)
             DrawRectangleRounded(body, 0.25f, 6, Fade(Color{ 150, 162, 178, 255 }, 0.75f));
         }
         else if (itemList[selectedItemIndex].type == ITEM_METER) {
-            DrawRingLines(mouse, 5.0f, 8.0f, 0.0f, 360.0f, 20, Fade(LIGHTGRAY, 0.8f));
-            DrawRectangleRounded(Rectangle{ mouse.x - 14.0f, mouse.y + 10.0f, 28.0f, 58.0f }, 0.18f, 6, Fade(Color{ 235, 240, 246, 255 }, 0.75f));
-            DrawRectangleRec(Rectangle{ mouse.x - 8.0f, mouse.y + 16.0f, 16.0f, 18.0f }, Fade(Color{ 30, 45, 60, 255 }, 0.85f));
+            DrawRingLines(mouse, 5.0f, 8.0f, 0.0f, 360.0f, 20, Fade(LIGHTGRAY, 0.9f));
+            DrawRectangleRounded(Rectangle{ mouse.x - 18.0f, mouse.y - 60.0f, 36.0f, 52.0f }, 0.14f, 6, Fade(Color{ 235, 240, 246, 255 }, 0.75f));
+            DrawRectangleRounded(Rectangle{ mouse.x - 15.0f, mouse.y - 56.0f, 30.0f, 20.0f }, 0.12f, 5, Fade(Color{ 14, 26, 38, 255 }, 0.9f));
+            DrawRingLines(Vector2{ mouse.x, mouse.y - 66.0f }, 4.0f, 6.0f, 0.0f, 360.0f, 16, Fade(LIGHTGRAY, 0.8f));
         }
         else
             DrawCircleV(mouse, 10, Fade(PURPLE, 0.6f));
@@ -2398,9 +3007,10 @@ void GameApp::DrawUI(float playAreaRight, float scrH, Vector2 mouse)
             DrawRectangleRounded(Rectangle{ cellRect.x + 10.0f, cellRect.y + 18.0f, 14.0f, 14.0f }, 0.25f, 5, Color{ 150, 162, 178, 255 });
         }
         else if (itemList[i].type == ITEM_METER) {
-            DrawCircleLines((int)(cellRect.x + 17), (int)(cellRect.y + 7), 4.0f, LIGHTGRAY);
-            DrawRectangleRounded(Rectangle{ cellRect.x + 9.0f, cellRect.y + 12.0f, 16.0f, 22.0f }, 0.2f, 5, Color{ 235, 240, 246, 255 });
-            DrawRectangleRec(Rectangle{ cellRect.x + 11.0f, cellRect.y + 15.0f, 9.0f, 6.0f }, Color{ 30, 45, 60, 255 });
+            DrawRingLines(Vector2{ cellRect.x + 17, cellRect.y + 4 }, 3.0f, 5.0f, 0.0f, 360.0f, 12, LIGHTGRAY);
+            DrawRectangleRounded(Rectangle{ cellRect.x + 8.0f, cellRect.y + 10.0f, 18.0f, 22.0f }, 0.16f, 5, Color{ 235, 240, 246, 255 });
+            DrawRectangleRounded(Rectangle{ cellRect.x + 10.0f, cellRect.y + 12.0f, 14.0f, 8.0f }, 0.12f, 4, Color{ 14, 26, 38, 255 });
+            DrawCircleLines((int)(cellRect.x + 17), (int)(cellRect.y + 35), 3.0f, LIGHTGRAY);
         }
         else
             DrawSpringOnly(Vector2{ cellRect.x + 8.0f, cellRect.y + 20.0f }, Vector2{ cellRect.x + 34.0f, cellRect.y + 20.0f }, 2.0f, PURPLE);
